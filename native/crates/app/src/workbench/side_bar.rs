@@ -227,7 +227,6 @@ impl Workbench {
             return self.container_drag_icon(icon);
         }
         match self.compact_activity_view(container) {
-            SideBarView::Testing => self.container_drag_icon("beaker"),
             SideBarView::Contributed(id) => match &self.tree_views.containers.iter().find(|contributed| contributed.id == id).expect("a contributed container").icon {
                 ContainerIcon::Codicon(name) => self.container_drag_icon(name),
                 icon => icon.file_svg().expect("a file icon"),
@@ -250,7 +249,6 @@ impl Workbench {
             return view.expect("a built-in container opens a view");
         }
         match container {
-            "workbench.view.testing" => SideBarView::Testing,
             id if self.tree_views.containers.iter().any(|contributed| contributed.id == id) => SideBarView::Contributed(id),
             id => SideBarView::Generated(id),
         }
@@ -264,7 +262,6 @@ impl Workbench {
             return self.styled_icon(icon, 36., 16., style);
         }
         match self.compact_activity_view(container) {
-            SideBarView::Testing => self.styled_icon("beaker", 36., 16., style),
             SideBarView::Contributed(id) => match &self.tree_views.containers.iter().find(|contributed| contributed.id == id).expect("a contributed container").icon {
                 ContainerIcon::Codicon(name) => self.styled_icon(name, 36., 16., style),
                 icon => {

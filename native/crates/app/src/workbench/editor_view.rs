@@ -133,7 +133,6 @@ impl Workbench {
                 super::modal_editor_group::PREFERENCES_EDITOR_SCHEME => part,
                 super::extension_editor::EXTENSION_EDITOR_SCHEME => part.child(self.extension_editor_body(&editor.document().path, window, cx)),
                 super::welcome_page::WALKTHROUGH_SCHEME => part.child(self.walkthrough_editor_body(&editor.document().path, window, cx)),
-                super::disassembly_view::DISASSEMBLY_SCHEME => part.child(self.disassembly_editor_body(cx)),
                 // searchEditor.ts draws its query widget where a text editor has its breadcrumbs.
                 SEARCH_EDITOR_SCHEME if editor.document().open_error.is_some() => part,
                 SEARCH_EDITOR_SCHEME => part.child(self.search_editor_query(window, cx)),
@@ -156,7 +155,7 @@ impl Workbench {
         if editor.document().scheme == super::modal_editor_group::PREFERENCES_EDITOR_SCHEME {
             return part.children(preferences);
         }
-        if matches!(editor.document().scheme.as_str(), super::extension_editor::EXTENSION_EDITOR_SCHEME | super::welcome_page::WALKTHROUGH_SCHEME | super::disassembly_view::DISASSEMBLY_SCHEME) {
+        if matches!(editor.document().scheme.as_str(), super::extension_editor::EXTENSION_EDITOR_SCHEME | super::welcome_page::WALKTHROUGH_SCHEME) {
             return part;
         }
         // A restored webview whose extension is unavailable shows its error (webview_panels.rs).
@@ -190,7 +189,7 @@ impl Workbench {
         !self.playground_active()
             && !(scheme == WEBVIEW_PANEL_SCHEME && self.custom_editor_resource(&document.path).is_none())
             && !self.active_notebook_resource().is_some_and(|(scheme, _)| scheme == "untitled")
-            && !matches!(scheme, super::extension_editor::EXTENSION_EDITOR_SCHEME | super::welcome_page::WALKTHROUGH_SCHEME | super::disassembly_view::DISASSEMBLY_SCHEME | SEARCH_EDITOR_SCHEME | crate::output::OUTPUT_SCHEME | "untitled")
+            && !matches!(scheme, super::extension_editor::EXTENSION_EDITOR_SCHEME | super::welcome_page::WALKTHROUGH_SCHEME | SEARCH_EDITOR_SCHEME | crate::output::OUTPUT_SCHEME | "untitled")
             && self.editors.active_multi_diff().is_none()
     }
 
@@ -655,7 +654,7 @@ impl Workbench {
         // `getTitle(Verbosity.LONG)`: a search editor's and a webview's is its name.
         let title = match (self.editors.diffs.get(&editor.model_id), editor.document().scheme.as_str()) {
             (Some(diff), _) => diff.title(|side| crate::quick_input::path_label(crate::editor::split_query(&side.scheme, &side.path).0, None)),
-            (None, SEARCH_EDITOR_SCHEME | WEBVIEW_PANEL_SCHEME | super::extension_editor::EXTENSION_EDITOR_SCHEME | super::welcome_page::WALKTHROUGH_SCHEME | super::disassembly_view::DISASSEMBLY_SCHEME | MULTI_DIFF_EDITOR_SCHEME) => self.editor_name(editor),
+            (None, SEARCH_EDITOR_SCHEME | WEBVIEW_PANEL_SCHEME | super::extension_editor::EXTENSION_EDITOR_SCHEME | super::welcome_page::WALKTHROUGH_SCHEME | MULTI_DIFF_EDITOR_SCHEME) => self.editor_name(editor),
             // labels.ts: an untitled label's title is its name and its path.
             (None, "untitled") if !editor.text_model().associated_file => match self.untitled_description(editor) {
                 Some(path) => format!("{} \u{2022} {path}", self.editor_name(editor)),
@@ -1130,10 +1129,6 @@ impl Workbench {
             let icon = self.app_root.join("src/vs/workbench/browser/media/code-icon.svg");
             return Some(div().flex().items_center().h(px(line_height)).child(gpui::img(icon).size(px(16.))));
         }
-        // `DisassemblyViewInput.getIcon`.
-        if document.scheme == super::disassembly_view::DISASSEMBLY_SCHEME {
-            return self.predefined_file_icon("debug", line_height, foreground);
-        }
         // `ExtensionsInput.getIcon`.
         if document.scheme == super::extension_editor::EXTENSION_EDITOR_SCHEME {
             return self.predefined_file_icon("extensions", line_height, foreground);
@@ -1363,9 +1358,7 @@ impl Workbench {
         if self.editors.multi_diff_side(editor.model_id).is_some() {
             return self.multi_diff_editor_metrics(editor, window);
         }
-        let test_data = editor.document().scheme == crate::testing::TEST_DATA_SCHEME;
-        // testResultsOutput.ts and callStackWidget.ts build their editors outside a text editor part: the default lineNumbersMinChars 5.
-        let min_chars = if test_data || self.call_stack_frame(editor).is_some() { 5 } else { LINE_NUMBERS_MIN_CHARS };
+        let min_chars = LINE_NUMBERS_MIN_CHARS;
         // A notebook cell draws with the line height its notebook lays it out with (`notebook_line_height`).
         let editor_font = if editor.document().scheme == crate::notebook::CELL_SCHEME { self.global_editor_font(window) } else { self.editor_font(editor, window) };
         let mut metrics = EditorMetrics::measure_with_min_chars(window, editor_font, editor.document().lines.len(), self.line_numbers(editor), min_chars);
@@ -1373,13 +1366,8 @@ impl Workbench {
         if self.quick_diff_editor_diff(editor).is_some() {
             // The quick diff peek's embedded diff editor keeps the default `lineDecorationsWidth` (10), not '2ch'.
             metrics.decorations_width = self.diff_side_decorations_width(editor, DECORATIONS_WIDTH - 16.);
-        } else if let Some(diff) = self.editors.active_diff() {
+        } else if self.editors.active_diff().is_some() {
             metrics.decorations_width = self.diff_side_decorations_width(editor, diff_editor_view::diff_decorations_width(metrics.char_width));
-            // `_adjustOptionsForLeftHandSide` turns the glyph margin on; the modified side keeps
-            // testResultsOutput.ts `commonEditorOptions` glyphMargin false.
-            if test_data {
-                metrics.glyph_margin = diff.original_editor.as_ref().is_some_and(|original| original.model_id == editor.model_id);
-            }
         } else if self.editors.active_merge().is_some() {
             // mergeEditor.ts `applyOptions`: glyphMargin false and lineNumbersMinChars 2 in the inputs and the result.
             metrics = EditorMetrics::measure_with_min_chars(window, editor_font, editor.document().lines.len(), self.line_numbers(editor), 2);
@@ -1389,9 +1377,6 @@ impl Workbench {
             // editor also has no glyph margin (ui-pair steps-comment-reply-editor.json).
             metrics.decorations_width = 0.;
             metrics.glyph_margin = !is_comment_input(editor);
-        } else if test_data {
-            // testResultsOutput.ts `commonEditorOptions`: glyphMargin false.
-            metrics.glyph_margin = false;
         } else if editor.document().scheme == crate::notebook::CELL_SCHEME {
             // cellEditorOptions.ts: lineDecorationsWidth 0, only the folding controls.
             metrics.decorations_width = DECORATIONS_WIDTH - 10.;
@@ -1426,9 +1411,6 @@ impl Workbench {
         match editor.line_numbers_override.or_else(|| setting.as_ref().and_then(|value| value.as_str())) {
             // outputView.ts `OutputEditor.getConfigurationOverrides`: the Output view's editor hides line numbers.
             _ if self.editors.id == crate::editor::PANEL_GROUP && editor.document().scheme == crate::output::OUTPUT_SCHEME => LineNumbers::Off,
-            // testResultsOutput.ts `commonEditorOptions`: lineNumbers off in a result message's editor; a multiline
-            // diff's side editors override it.
-            _ if editor.document().scheme == crate::testing::TEST_DATA_SCHEME && editor.line_numbers_override.is_none() => LineNumbers::Off,
             _ if self.zen_mode_hides_line_numbers() => LineNumbers::Off,
             // simpleEditorOptions.ts: an interactive window's or REPL editor's input has none.
             _ if self.is_interactive_input(editor) || is_comment_input(editor) => LineNumbers::Off,
@@ -1569,8 +1551,7 @@ impl Workbench {
                 }
             }))
             .on_modifiers_changed(cx.listener(Self::sticky_modifiers_changed))
-            .on_modifiers_changed(cx.listener(|workbench, event: &gpui::ModifiersChangedEvent, window, cx| {
-                workbench.debug_hover_modifiers_changed(event.modifiers, window, cx);
+            .on_modifiers_changed(cx.listener(|workbench, event: &gpui::ModifiersChangedEvent, _window, cx| {
                 workbench.text_drag_modifiers_changed(event.modifiers, cx);
                 workbench.content_hover_modifiers_changed(event.modifiers, cx);
                 workbench.inline_completions_modifiers_changed(event.modifiers.shift, cx);
@@ -1580,24 +1561,19 @@ impl Workbench {
             }))
             .on_hover(cx.listener(|workbench, hovered: &bool, window, cx| {
                 if !*hovered {
-                    workbench.debug_hover_mouse_left(window.mouse_position(), window, cx);
                     workbench.content_hover_mouse_left(window.mouse_position(), window, cx);
                     workbench.definition_link_mouse_left();
                     workbench.commenting_hover_moved(None, cx);
-                    workbench.coverage_mouse_moved(false, None, cx);
                 }
             }))
             // The line's row sets `row_target` first: moves bubble from the row up to the text area.
             .on_mouse_move(cx.listener(|workbench, event: &MouseMoveEvent, window, cx| {
                 let row_target = workbench.content_hover.row_target.take();
-                let line_numbers = workbench.testing.coverage.line_numbers_target.take().is_some_and(|model_id| workbench.row_editor_active(model_id));
-                workbench.coverage_mouse_moved(line_numbers, row_target, cx);
                 workbench.links_mouse_moved(row_target, event.modifiers, cx);
                 let target = match row_target {
                     Some((line, visible)) => super::content_hover::MouseTarget::Text { line, visible },
                     None => super::content_hover::MouseTarget::Other,
                 };
-                workbench.debug_hover_mouse_moved(target, event.position, event.modifiers, event.pressed_button.is_some(), window, cx);
                 workbench.content_hover_mouse_moved(target, event.position, event.modifiers, event.pressed_button.is_some(), window, cx);
             }))
             .capture_any_mouse_down(cx.listener(move |workbench, event: &MouseDownEvent, window, cx| {
@@ -1605,7 +1581,6 @@ impl Workbench {
                     workbench.focus_code_editor(id, window, cx);
                 }
                 workbench.hide_content_hover(cx);
-                workbench.debug_hover_mouse_down(event.position, window, cx);
                 if workbench.middle_scroll_mouse_down(event.button == MouseButton::Middle, event.position, cx) {
                     cx.stop_propagation();
                 }
@@ -1732,7 +1707,6 @@ impl Workbench {
                     .children(self.quick_diff_widget(editor, metrics, window, cx))
                     .children(self.references_peek_widget(editor, metrics.content_left(), metrics.char_width, window, cx))
                     .children(self.hierarchy_peek_widget(editor, metrics.content_left(), metrics.char_width, window, cx))
-                    .children(self.testing_peek_widget(editor, metrics.content_left(), metrics.char_width, cx))
                     .child(
                         div().id("margin").absolute().top_0().bottom_0().left_0().w(px(metrics.content_left())).on_hover(cx.listener(|workbench, hovered: &bool, _, cx| {
                             let animate = !workbench.is_motion_reduced();
@@ -1740,8 +1714,7 @@ impl Workbench {
                             cx.notify();
                         })),
                     )
-                    // testResultsOutput.ts `commonEditorOptions`: `overviewRulerLanes: 0` in a result message's editor.
-                    .when(!in_cell && editor.document().scheme != crate::testing::TEST_DATA_SCHEME && self.call_stack_frame(editor).is_none(), |area| area.child(div().debug_selector(move || format!("overview-ruler-{model_id}")).absolute().top_0().right_0().h_full().child(self.overview_ruler(editor, scroll_beyond_last_line).h_full())))
+                    .when(!in_cell, |area| area.child(div().debug_selector(move || format!("overview-ruler-{model_id}")).absolute().top_0().right_0().h_full().child(self.overview_ruler(editor, scroll_beyond_last_line).h_full())))
                     .when(!in_multi_diff, |area| area.child(self.scrollbars_canvas(editor, metrics, drawn.is_none().then_some(group), cx).absolute().inset_0()))
                     // contextmenu.ts: a right press on the scrollbar (MouseTargetType.SCROLLBAR) shows the minimap menu.
                     .child(div().absolute().top_0().bottom_0().right_0().w(px(vertical_scrollbar_width)).on_mouse_down(
@@ -1751,8 +1724,6 @@ impl Workbench {
             )
             .when(editor.scroll.top > 0. && !in_multi_diff, |area| area.child(div().absolute().top_0().left_0().right(px(vertical_scrollbar_width)).h(px(SCROLL_SHADOW_HEIGHT)).cursor_default().child(self.scroll_shadow().size_full())))
             // minimap.css: the sticky scroll and the minimap share z-index 4, so the minimap, later in the DOM, paints over it.
-            // testing.css: the coverage toolbar's z-index 1 is under the sticky scroll and the minimap.
-            .children(self.coverage_toolbar(editor, window, cx))
             .child(shifted().font_weight(metrics.font_weight).children(self.sticky_scroll_widget(editor, metrics, window, cx)))
             .children(self.minimap(editor, cx))
             .child(
@@ -1761,7 +1732,6 @@ impl Workbench {
                     .children(self.empty_editor_hint(editor, metrics.content_left(), self.editors.viewport.width + metrics.content_left() + minimap_width, window, cx))
                     // Messages and the overlay widgets are the focused editor's; the hover is any code editor's.
                     .children(self.content_hover_widget(editor, metrics.content_left(), metrics.char_width, window, cx))
-                    .children(self.debug_hover_widget(editor, metrics.content_left(), metrics.char_width, window, cx))
                     .when(!inactive, |shifted| {
                         shifted
                             .children(self.editor_message_widget(editor, metrics.content_left(), metrics.char_width, window, cx))
@@ -1788,8 +1758,6 @@ impl Workbench {
                     .children(self.floating_menu(editor, viewport.height, minimap_width, window, cx))
                     .children(self.whitespace_hint_widget(minimap_width, cx))
                     .children(self.define_keybinding_overlay(editor, self.editors.viewport.width + metrics.content_left() + minimap_width, viewport.height, window, cx))
-                    .children(self.breakpoint_widget_element(editor, metrics.content_left(), window, cx))
-                    .children(self.exception_widget_element(editor, metrics.content_left(), cx))
             })
             .children(self.editor_inset_elements(editor, metrics.content_left()))
             // Last: its hitbox is over the editor's own children, under a workbench overlay.
@@ -2034,7 +2002,6 @@ impl Workbench {
         self.minimap_scrolled(cx);
         self.code_lens_scrolled(cx);
         self.inlay_hints_scrolled(cx);
-        self.debug_inline_values_scrolled(cx);
         self.notify_editor_view(cx);
     }
 
@@ -2106,12 +2073,6 @@ impl Workbench {
         let viewport = self.editors.viewport;
         let mut vertical = editor.vertical_scrollbar(viewport);
         let mut horizontal = editor.horizontal_scrollbar(viewport);
-        // testResultsOutput.ts `commonEditorOptions`: `scrollbar.vertical` hidden in a result message's editor;
-        // callStackWidget.ts `editorOptions`: both hidden in a call stack frame's.
-        vertical.needed &= editor.document().scheme != crate::testing::TEST_DATA_SCHEME;
-        let call_stack_frame = self.call_stack_frame(editor).is_some();
-        vertical.needed &= !call_stack_frame;
-        horizontal.needed &= !call_stack_frame;
         let bars = [(Axis::Vertical, vertical), (Axis::Horizontal, horizontal)];
         let opacity = self.scrollbars.opacity(cx.background_executor().now());
         let shown = self.scrollbars.shown;
@@ -2391,7 +2352,6 @@ impl Workbench {
         let edit_setting_line = settings_file.then(|| self.edit_setting_line(editor)).flatten();
         let fold_control_color = self.color("editorGutter.foldingControlForeground");
         let fold_background = self.color("editor.foldBackground");
-        let coverage = self.coverage_lines(&editor.document().uri(), editor.document().lines.len(), cx);
         let fold_placeholder = self.color("editor.foldPlaceholderForeground");
         let rounded_selection = self.editor_option(editor, &ROUNDED_SELECTION);
         let render_whitespace = self.editor_option(editor, &RENDER_WHITESPACE);
@@ -2445,9 +2405,6 @@ impl Workbench {
                     .text_color(if index == primary_line { colors.active_number } else { colors.number })
                     // lineNumbers.css `.relative-current-line-number`: the cursor's line number aligns left.
                     .when(metrics.line_numbers == LineNumbers::Relative && index == primary_line, |number| number.text_left())
-                    // testing.css `.coverage-deco-gutter::before`: the fill sits under the number.
-                    .when_some(coverage.get(&index).and_then(|line| self.coverage_gutter(*line)), |number, gutter| number.relative().child(gutter))
-                    .on_mouse_move(cx.listener(move |workbench, _: &MouseMoveEvent, _, _| workbench.testing.coverage.line_numbers_target = Some(model_id)))
                     .children(line_number_label(metrics.line_numbers, index, primary_line, editor.document().lines.len()).filter(|_| segment.first));
                 let mut current_line = div().absolute().inset_0();
                 if line_highlight && all_empty && (0..selections.len()).any(|cursor_index| editor.head_view_line(cursor_index) == view_line) {
@@ -2568,7 +2525,6 @@ impl Workbench {
                 content = content.children(self.diff_line_decorations(editor, index, char_width, scroll_left));
                 content = content.children(self.merge_line_decorations(editor, index, char_width, scroll_left));
                 content = content.children(self.text_decoration_boxes(editor, &decorations, index, scroll_left, &layout, char_width));
-                content = content.children(self.coverage_inline_boxes(editor, index, &layout, char_width));
                 content = content.children(self.search_editor_line_decorations(editor, index, char_width));
                 // anchorSelect.css: `.selection-anchor` is a 2px #007ACC bar in every theme, under the word highlights.
                 if let Some(anchor) = editor.selection_anchor
@@ -2609,7 +2565,6 @@ impl Workbench {
                     content = content.child(highlight);
                 }
                 content = content.children(self.content_hover_highlight(editor, index, char_width));
-                content = content.children(self.debug_hover_highlight(editor, index, char_width));
                 content = content.children(self.code_action_highlights(editor, index, char_width));
                 content = content.children(self.snippet_placeholder_highlights(editor, index, char_width));
                 content = content.children(self.symbol_highlight(editor, index, char_width));
@@ -2770,7 +2725,6 @@ impl Workbench {
                     .h_full()
                     .overflow_hidden()
                     .text_color(colors.text)
-                    .children(self.stack_frame_line(editor, index))
                     .child(current_line)
                     .child(self.wrapped_segment_clip(content, segment, shift, scroll_left, char_width))
                     .children(self.word_wrap_indicator(editor, segment, scroll_left, char_width))
@@ -2890,8 +2844,8 @@ impl Workbench {
                         div()
                             .relative()
                             .flex_none()
-                            .on_mouse_move(cx.listener(|workbench, _: &MouseMoveEvent, _, _| workbench.debug_hover_glyph_margin_moved()))
-                            .child(self.breakpoint_glyph_margin(editor, index, metrics.glyph_margin_width(), metrics.line_height, cx))
+                            .w(px(metrics.glyph_margin_width()))
+                            .h(px(metrics.line_height))
                             .children(self.lightbulb_glyph(editor, index, metrics.line_height, cx).map(|lightbulb| lightbulb.absolute().top_0().left_0()))
                             .children(self.edit_setting_glyph(editor, index, metrics.glyph_margin_width(), metrics.line_height, edit_setting_line, cx)),
                     )
@@ -3299,7 +3253,7 @@ impl Workbench {
     /// `applyOptions` in a merge editor's, walkThroughPart.ts `getEditorOptions` in the playground's editors,
     /// simpleCommentEditor.ts in a comment's, referencesWidget.ts in the peek's, testResultsOutput.ts in a result message's.
     fn minimap_enabled(&self, editor: &OpenEditor) -> bool {
-        let minimap_off_scheme = matches!(editor.document().scheme.as_str(), super::walkthrough_part::SNIPPET_SCHEME | crate::testing::TEST_DATA_SCHEME);
+        let minimap_off_scheme = editor.document().scheme == super::walkthrough_part::SNIPPET_SCHEME;
         self.editors.active_diff().is_none() && self.editors.active_multi_diff().is_none() && self.editors.active_merge().is_none() && !self.in_cell_editor(editor) && !minimap_off_scheme && !is_comment_input(editor) && editor.peek_preview.is_none() && self.minimap_settings(editor).enabled
     }
 
@@ -3553,7 +3507,7 @@ impl Workbench {
             if let Some(crate::editor::OpenError::Binary(size)) = editor.document().open_error {
                 items.push((super::media_preview::format_size(size), "", "", "status.editor.info"));
             }
-        } else if let Some(editor) = self.active_text_editor_control().filter(|editor| !self.shows_webview(editor) && !self.playground_active() && !matches!(editor.document().scheme.as_str(), super::extension_editor::EXTENSION_EDITOR_SCHEME | super::welcome_page::WALKTHROUGH_SCHEME | super::disassembly_view::DISASSEMBLY_SCHEME | MULTI_DIFF_EDITOR_SCHEME)) {
+        } else if let Some(editor) = self.active_text_editor_control().filter(|editor| !self.shows_webview(editor) && !self.playground_active() && !matches!(editor.document().scheme.as_str(), super::extension_editor::EXTENSION_EDITOR_SCHEME | super::welcome_page::WALKTHROUGH_SCHEME | MULTI_DIFF_EDITOR_SCHEME)) {
             // WalkThroughPart has no `getControl`: its focused snippet gives the status bar no editor entries.
             let [selection, indentation, encoding, eol, language] = Self::editor_status_entries(editor, &self.languages);
             // `toEditorWithEncodingSupport` of a MultiDiffEditorInput or a MergeEditorInput is null: no encoding entry.

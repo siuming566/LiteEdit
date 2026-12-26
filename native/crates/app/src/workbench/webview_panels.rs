@@ -504,7 +504,7 @@ impl Workbench {
     /// webviewEditorInputSerializer.ts `deserialize` and `openRevivedWebview`: the panel's editor, filled in once it shows.
     pub(super) fn restore_webview_editor(&mut self, value: &Value) -> Option<TextDocument> {
         let view_type = value["viewType"].as_str()?.strip_prefix(VIEW_TYPE_PREFIX)?;
-        let handle = crate::debug::generate_uuid();
+        let handle = crate::liteedit::generate_uuid();
         // webviewEditorInputSerializer.ts revives the panel with its stored `providedId`.
         let path = webview_panel_path(value["providedId"].as_str(), &handle);
         let document = TextDocument::from_text(WEBVIEW_PANEL_SCHEME, &path, "", "utf8".into(), None, &self.languages, &self.settings.lock().unwrap());

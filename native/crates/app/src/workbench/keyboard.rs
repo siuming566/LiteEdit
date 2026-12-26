@@ -315,7 +315,7 @@ impl Workbench {
             return;
         }
         // The menu's own key handlers run before the window's keybindings.
-        if self.menubar_key(keystroke, window, cx) || self.context_menu_key(keystroke, window, cx) || self.custom_dialog_key(keystroke, window, cx) || self.accessible_view_key(keystroke, window, cx) || self.icon_select_box_key(keystroke, window, cx) || self.update_tooltip_key(keystroke, window, cx) || self.breadcrumbs_picker_key(keystroke, window, cx) {
+        if self.menubar_key(keystroke, window, cx) || self.context_menu_key(keystroke, window, cx) || self.custom_dialog_key(keystroke, window, cx) || self.accessible_view_key(keystroke, window, cx) || self.icon_select_box_key(keystroke, window, cx) || self.breadcrumbs_picker_key(keystroke, window, cx) {
             self.cancel_keybinding_repeat();
             cx.stop_propagation();
             return;
@@ -362,12 +362,6 @@ impl Workbench {
         }
         if self.editor_focus.is_focused(window) {
             self.content_hover_key_down(&resolution, cx);
-            self.debug_hover_key_down(window, cx);
-        }
-        if keystroke.key == "escape" && self.debug_hover_focus.contains_focused(window, cx) {
-            self.debug_hover_escape(window, cx);
-            cx.stop_propagation();
-            return;
         }
         // contentHoverWidgetWrapper.ts: the widget's own keydown listener hides it on Escape.
         if keystroke.key == "escape" && self.content_hover_focused(window) {
@@ -646,12 +640,7 @@ impl Workbench {
         context.insert("isEditContextSupported".into(), json!(crate::webview::EDIT_CONTEXT_SUPPORTED));
         context.extend(self.context_keys.clone());
         // update.ts CONTEXT_UPDATE_STATE.
-        context.insert("updateState".into(), json!(self.update_state.type_name()));
-        // update.ts MAJOR_MINOR_UPDATE_AVAILABLE, set while an update is ready.
-        if let crate::update::State::Ready { update, .. } = &self.update_state {
-            let current = crate::product::display_version();
-            context.insert("majorMinorUpdateAvailable".into(), json!(super::update::is_major_minor_update(&current, &update.product_version)));
-        }
+        context.insert("updateState".into(), json!("disabled"));
         // contextkeys.ts ProductQualityContext.
         context.insert("productQualityType".into(), json!(crate::product::quality().unwrap_or_default()));
         // extensions.contribution.ts: `CONTEXT_HAS_LOCAL_SERVER` and `CONTEXT_HAS_GALLERY`; no remote or web extension
@@ -726,7 +715,6 @@ impl Workbench {
         self.action_widget_context(&mut context);
         self.problems_context(window, &mut context);
         self.comments_filter_context(window, &mut context);
-        self.testing_filter_context(window, &mut context);
         self.view_containers_context(&mut context);
         self.refactor_preview_context(&mut context);
         self.modal_group_context(window, &mut context);
@@ -755,7 +743,6 @@ impl Workbench {
             let pane = match editor.document().scheme.as_str() {
                 _ if self.playground_active() => "workbench.editor.walkThroughPart",
                 super::welcome_page::WALKTHROUGH_SCHEME => "gettingStartedPage",
-                super::disassembly_view::DISASSEMBLY_SCHEME => "workbench.debug.disassemblyView",
                 _ if self.active_notebook_editor().is_some() => "workbench.editor.notebook",
                 // editor.contribution.ts: `TextResourceEditor` shows `UntitledTextEditorInput`.
                 "untitled" => "workbench.editors.textResourceEditor",
@@ -791,14 +778,10 @@ impl Workbench {
             self.goto_symbol_context(&mut context);
             self.references_peek_context(window, &mut context);
             self.hierarchy_peek_context(editor, window, &mut context);
-            self.testing_peek_context(editor, &mut context);
-            self.debug_hover_context(window, &mut context);
             context.insert("editorHoverVisible".into(), json!(self.content_hover_visible()));
             context.insert("editorHoverFocused".into(), json!(self.content_hover_focused(window)));
             // wordHighlighter.ts `ctxHasWordHighlights`: the editor shows word highlights.
             context.insert("hasWordHighlights".into(), json!(!editor.highlights.is_empty()));
-            // debugEditorContribution.ts `CONTEXT_EXCEPTION_WIDGET_VISIBLE`: the exception widget shows in this editor.
-            context.insert("exceptionWidgetVisible".into(), json!(self.debug_view.exception.as_ref().is_some_and(|widget| widget.model_uri == editor.document().uri_string())));
             self.suggest_context(&mut context);
             self.snippet_context(&mut context);
             self.tab_completion_context(&mut context);
@@ -868,7 +851,7 @@ impl Workbench {
             SideBarView::Search => self.search_context(window, &mut context),
             SideBarView::Scm => {}
             SideBarView::Extensions => self.extensions_context(true, window, &mut context),
-            SideBarView::Debug | SideBarView::Testing | SideBarView::Contributed(_) | SideBarView::Generated(_) => {}
+            SideBarView::Contributed(_) | SideBarView::Generated(_) => {}
         }
         if self.container_location(super::extensions_view::VIEWLET_ID) != super::layout::Part::SideBar {
             self.extensions_context(false, window, &mut context);
@@ -880,11 +863,7 @@ impl Workbench {
             context.insert("listFocus".into(), json!(true));
         }
         self.scm_key_context(window, &mut context);
-        self.debug_context(window, &mut context);
         self.input_snippet_context(window, &mut context);
-        self.testing_service_context(&mut context);
-        self.testing_results_list_context(window, &mut context);
-        self.testing_continuous_context(&mut context);
         self.keybindings_editor_context(window, &mut context);
         self.settings_editor_context(window, &mut context);
         self.search_editor_context(window, &mut context);
@@ -986,7 +965,7 @@ fn is_lone_modifier_up(keystroke: &Keystroke) -> bool {
 /// contextKeyService.ts `stringifyURIs`: a context value's URIs become their `toString()`, which `in` compares.
 fn stringify_uris(value: Value) -> Value {
     match value {
-        Value::Object(uri) if uri.get("$mid") == Some(&json!(1)) => Value::String(crate::debug::uri_string(&Value::Object(uri))),
+        Value::Object(uri) if uri.get("$mid") == Some(&json!(1)) => Value::String(crate::liteedit::uri_string(&Value::Object(uri))),
         Value::Object(map) => Value::Object(map.into_iter().map(|(key, value)| (key, stringify_uris(value))).collect()),
         Value::Array(items) => Value::Array(items.into_iter().map(stringify_uris).collect()),
         other => other,

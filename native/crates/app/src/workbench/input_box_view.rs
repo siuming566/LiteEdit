@@ -29,8 +29,6 @@ pub enum InputId {
     Explorer,
     ExplorerFind,
     OutlineFind,
-    DebugHoverFind,
-    ReplFind,
     Find,
     Replace,
     Search(SearchField),
@@ -45,29 +43,22 @@ pub enum InputId {
     SettingsValue,
     SettingsListKey,
     SettingsListValue,
-    DebugView,
-    BreakpointWidget,
-    DebugConsole,
     NotebookFind,
     NotebookReplace,
     Rename,
     ProfileName,
     IconSelectSearch,
     CommentsFilter,
-    DebugConsoleFilter,
-    TestingFilter,
     TrustedPath,
     /// One of the custom dialog's inputs (dialog.ts `inputs`).
     Dialog(usize),
 }
 
-const INPUTS: [InputId; 30] = [
+const INPUTS: [InputId; 23] = [
     InputId::QuickInput,
     InputId::Explorer,
     InputId::ExplorerFind,
     InputId::OutlineFind,
-    InputId::DebugHoverFind,
-    InputId::ReplFind,
     InputId::Find,
     InputId::Replace,
     InputId::KeybindingsSearch,
@@ -80,17 +71,12 @@ const INPUTS: [InputId; 30] = [
     InputId::SettingsValue,
     InputId::SettingsListKey,
     InputId::SettingsListValue,
-    InputId::DebugView,
-    InputId::BreakpointWidget,
-    InputId::DebugConsole,
     InputId::NotebookFind,
     InputId::NotebookReplace,
     InputId::Rename,
     InputId::ProfileName,
     InputId::IconSelectSearch,
     InputId::CommentsFilter,
-    InputId::DebugConsoleFilter,
-    InputId::TestingFilter,
     InputId::TrustedPath,
 ];
 
@@ -346,8 +332,6 @@ impl Workbench {
             InputId::Explorer => &self.explorer.input,
             InputId::ExplorerFind => &self.explorer.find.view,
             InputId::OutlineFind => &self.outline_pane.find.view,
-            InputId::DebugHoverFind => &self.debug_hover.find.view,
-            InputId::ReplFind => &self.debug_console.find.view,
             InputId::Find => &self.find.find_view,
             InputId::Replace => &self.find.replace_view,
             InputId::Search(field) => &self.search.input(field).view,
@@ -364,12 +348,7 @@ impl Workbench {
             InputId::IconSelectSearch => self.icon_select.picker.as_ref().map_or(&self.user_data_profiles.editor.name_view, |picker| &picker.search_view),
             InputId::SettingsListKey => &self.settings_editor.list.key_view,
             InputId::SettingsListValue => &self.settings_editor.list.value_view,
-            InputId::DebugView => &self.debug_view.input_view,
-            InputId::BreakpointWidget => &self.debug_view.widget_view,
             InputId::CommentsFilter => &self.comments.view.filter_view,
-            InputId::TestingFilter => &self.testing_view.filter.view,
-            InputId::DebugConsoleFilter => &self.debug_console.filter_view,
-            InputId::DebugConsole => &self.debug_console.input_view,
             InputId::NotebookFind => &self.notebook_views.find.find_view,
             InputId::NotebookReplace => &self.notebook_views.find.replace_view,
             InputId::Rename => &self.rename.view,
@@ -384,8 +363,6 @@ impl Workbench {
             InputId::Explorer => &mut self.explorer.input,
             InputId::ExplorerFind => &mut self.explorer.find.view,
             InputId::OutlineFind => &mut self.outline_pane.find.view,
-            InputId::DebugHoverFind => &mut self.debug_hover.find.view,
-            InputId::ReplFind => &mut self.debug_console.find.view,
             InputId::Find => &mut self.find.find_view,
             InputId::Replace => &mut self.find.replace_view,
             InputId::Search(field) => &mut self.search.input_mut(field).view,
@@ -405,12 +382,7 @@ impl Workbench {
             },
             InputId::SettingsListKey => &mut self.settings_editor.list.key_view,
             InputId::SettingsListValue => &mut self.settings_editor.list.value_view,
-            InputId::DebugView => &mut self.debug_view.input_view,
-            InputId::BreakpointWidget => &mut self.debug_view.widget_view,
             InputId::CommentsFilter => &mut self.comments.view.filter_view,
-            InputId::TestingFilter => &mut self.testing_view.filter.view,
-            InputId::DebugConsoleFilter => &mut self.debug_console.filter_view,
-            InputId::DebugConsole => &mut self.debug_console.input_view,
             InputId::NotebookFind => &mut self.notebook_views.find.find_view,
             InputId::NotebookReplace => &mut self.notebook_views.find.replace_view,
             InputId::Rename => &mut self.rename.view,
@@ -428,8 +400,6 @@ impl Workbench {
             InputId::Explorer => &self.explorer.input_focus,
             InputId::ExplorerFind => &self.explorer.find.focus,
             InputId::OutlineFind => &self.outline_pane.find.focus,
-            InputId::DebugHoverFind => &self.debug_hover.find.focus,
-            InputId::ReplFind => &self.debug_console.find.focus,
             InputId::Find => &self.find.find_focus,
             InputId::Replace => &self.find.replace_focus,
             InputId::Search(field) => &self.search.input(field).focus,
@@ -446,12 +416,7 @@ impl Workbench {
             InputId::IconSelectSearch => self.icon_select.search_focus.as_ref().unwrap_or(&self.settings_editor.value_focus),
             InputId::SettingsListKey => &self.settings_editor.list.key_focus,
             InputId::SettingsListValue => &self.settings_editor.list.value_focus,
-            InputId::DebugView => &self.debug_view.input_focus,
-            InputId::BreakpointWidget => &self.debug_view.widget_focus,
             InputId::CommentsFilter => &self.comments.view.filter_focus,
-            InputId::TestingFilter => &self.testing_view.filter.focus,
-            InputId::DebugConsoleFilter => &self.debug_console.filter_focus,
-            InputId::DebugConsole => &self.debug_console.input_focus,
             InputId::NotebookFind => &self.notebook_views.find.find_focus,
             InputId::NotebookReplace => &self.notebook_views.find.replace_focus,
             InputId::Rename => &self.rename.focus,
@@ -466,8 +431,6 @@ impl Workbench {
             InputId::Explorer => self.explorer.edit.as_ref().map(|edit| &edit.input),
             InputId::ExplorerFind => Some(&self.explorer.find.input),
             InputId::OutlineFind => Some(&self.outline_pane.find.input),
-            InputId::DebugHoverFind => Some(&self.debug_hover.find.input),
-            InputId::ReplFind => Some(&self.debug_console.find.input),
             InputId::Find => Some(&self.find.find_input),
             InputId::Replace => Some(&self.find.replace_input),
             InputId::Search(field) => Some(&self.search.input(field).value),
@@ -484,12 +447,7 @@ impl Workbench {
             InputId::IconSelectSearch => self.icon_select.picker.as_ref().map(|picker| &picker.search),
             InputId::SettingsListKey => Some(&self.settings_editor.list.key),
             InputId::SettingsListValue => Some(&self.settings_editor.list.value),
-            InputId::DebugView => self.debug_view.editing.as_ref().map(|_| &self.debug_view.input),
-            InputId::BreakpointWidget => self.breakpoint_widget.as_ref().map(|widget| &widget.input),
             InputId::CommentsFilter => Some(&self.comments.view.filter),
-            InputId::TestingFilter => Some(&self.testing_view.filter.input),
-            InputId::DebugConsoleFilter => Some(&self.debug_console.filter),
-            InputId::DebugConsole => Some(&self.debug_console.input),
             InputId::NotebookFind => Some(&self.notebook_views.find.find_input),
             InputId::NotebookReplace => Some(&self.notebook_views.find.replace_input),
             InputId::Rename => self.rename.widget.as_ref().map(|widget| &widget.input),
@@ -537,14 +495,6 @@ impl Workbench {
             }
             InputId::OutlineFind => {
                 self.edit_outline_find_input(edit, cx);
-                Outcome::done()
-            }
-            InputId::DebugHoverFind => {
-                self.edit_debug_hover_find_input(edit, cx);
-                Outcome::done()
-            }
-            InputId::ReplFind => {
-                self.edit_repl_find_input(edit, cx);
                 Outcome::done()
             }
             InputId::Find | InputId::Replace => {
@@ -603,28 +553,8 @@ impl Workbench {
                 self.edit_settings_list_input(id == InputId::SettingsListKey, edit, cx);
                 Outcome::done()
             }
-            InputId::DebugView => {
-                self.edit_debug_view_input(edit, cx);
-                Outcome::done()
-            }
-            InputId::BreakpointWidget => {
-                self.edit_breakpoint_widget_input(edit, cx);
-                Outcome::done()
-            }
             InputId::CommentsFilter => {
                 self.edit_comments_filter(edit, window, cx);
-                Outcome::done()
-            }
-            InputId::TestingFilter => {
-                self.edit_testing_filter(edit, window, cx);
-                Outcome::done()
-            }
-            InputId::DebugConsoleFilter => {
-                self.edit_debug_console_filter(edit, window, cx);
-                Outcome::done()
-            }
-            InputId::DebugConsole => {
-                self.edit_debug_console_input(edit, cx);
                 Outcome::done()
             }
             InputId::NotebookFind | InputId::NotebookReplace => {
@@ -656,7 +586,7 @@ impl Workbench {
     /// inputs that are code editors with simpleEditorOptions.ts's `cursorBlinking` keep it under "solid", and in a
     /// screenshot as ref-screenshot's `editor.cursorBlinking: solid` does.
     pub(super) fn input_caret_on(&self, id: InputId, since_moved: Duration) -> bool {
-        let code_editor = matches!(id, InputId::SettingsSearch | InputId::ExtensionsSearch | InputId::ScmInput | InputId::DebugConsole | InputId::BreakpointWidget);
+        let code_editor = matches!(id, InputId::SettingsSearch | InputId::ExtensionsSearch | InputId::ScmInput);
         if code_editor && (self.input_carets_hidden || self.global_editor_option(&CURSOR_BLINKING) == "solid") {
             return true;
         }
@@ -804,14 +734,6 @@ impl Workbench {
             return;
         }
         if id == InputId::OutlineFind && self.outline_find_input_key(keystroke, window, cx) {
-            cx.stop_propagation();
-            return;
-        }
-        if id == InputId::DebugHoverFind && self.debug_hover_find_input_key(keystroke, window, cx) {
-            cx.stop_propagation();
-            return;
-        }
-        if id == InputId::ReplFind && self.repl_find_input_key(keystroke, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -1030,7 +952,7 @@ impl Workbench {
         let placeholders: Vec<_> = self.input_snippet(id).map(|snippet| snippet.placeholders()).unwrap_or_default().into_iter().map(|(range, is_final)| (byte_at(range.start)..byte_at(range.end), is_final)).collect();
         let caret_on = look.focused && self.input_caret_on(id, cx.background_executor().now().saturating_duration_since(view.caret_moved));
         // A Monaco cursor is `lineHeight` tall; these inputs' elements are one editor line.
-        let full_height_caret = matches!(id, InputId::SettingsSearch | InputId::DebugConsole);
+        let full_height_caret = id == InputId::SettingsSearch;
         // The distance between the lines of a value that holds several: the SCM input editor's `lineHeight`, else the
         // find widget's textarea's 19px.
         let multiline_height = px(if id == InputId::ScmInput { self.scm_input_line_height() } else { 19. });
@@ -1048,8 +970,6 @@ impl Workbench {
                 InputId::Explorer => "explorer-input-text".into(),
                 InputId::ExplorerFind => "explorer-find-input-text".into(),
                 InputId::OutlineFind => "outline-find-input-text".into(),
-                InputId::DebugHoverFind => "debug-hover-find-input-text".into(),
-                InputId::ReplFind => "repl-find-input-text".into(),
                 InputId::Find => "find-input-text".into(),
                 InputId::Replace => "replace-input-text".into(),
                 InputId::Search(field) => ("search-input-text", field as usize).into(),
@@ -1066,12 +986,7 @@ impl Workbench {
                 InputId::IconSelectSearch => "icon-select-search-text".into(),
                 InputId::SettingsListKey => "settings-list-key-text".into(),
                 InputId::SettingsListValue => "settings-list-value-text".into(),
-                InputId::DebugView => "debug-view-input-text".into(),
-                InputId::BreakpointWidget => "breakpoint-widget-input-text".into(),
                 InputId::CommentsFilter => "comments-filter-text".into(),
-                InputId::TestingFilter => "testing-filter-text".into(),
-                InputId::DebugConsoleFilter => "debug-console-filter-text".into(),
-                InputId::DebugConsole => "debug-console-input-text".into(),
                 InputId::NotebookFind => "notebook-find-text".into(),
                 InputId::NotebookReplace => "notebook-replace-text".into(),
                 InputId::Rename => "rename-input-text".into(),

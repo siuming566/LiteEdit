@@ -285,7 +285,7 @@ impl Workbench {
                     }
                 };
                 let (id, extension) = owner.map(|owner| (owner.id.as_str(), owner.extension_id.as_str())).unwrap_or_default();
-                format!("//{id}/{extension}/commentinput-{}-{mode}.md", crate::debug::generate_uuid())
+                format!("//{id}/{extension}/commentinput-{}-{mode}.md", crate::liteedit::generate_uuid())
             }
         };
         let path = std::path::PathBuf::from(path);

@@ -15,7 +15,7 @@ use super::layout::Part;
 use super::panel::DraggedComposite;
 use super::search_view::SideBarView;
 use super::side_bar::VIEW_CONTAINERS;
-use super::view_locations::{TESTING_CONTAINER, location_code};
+use super::view_locations::location_code;
 use crate::commands::Outcome;
 use crate::menus::{MenuAction, MenuId, menu_actions};
 
@@ -36,8 +36,6 @@ const TOGGLE_COMPOSITE_PINNED: &str = "show.toggleCompositePinned";
 const TOGGLE_COMPOSITE_BADGE: &str = "show.toggleCompositeBadge";
 const PANEL_SHOW_LABELS: &str = "workbench.action.panel.toggleShowLabels";
 const AUXILIARY_BAR_SHOW_LABELS: &str = "workbench.action.auxiliarybar.toggleShowLabels";
-/// The Testing activity item's id, its open command; its container is `TESTING_CONTAINER`.
-const TESTING_ITEM: &str = "workbench.view.testing";
 
 fn pinned_key(part: Part) -> &'static str {
     match part {
@@ -74,13 +72,12 @@ fn view_open_command(view: &str) -> Option<&'static str> {
         super::view_panes::SCM_CHANGES_VIEW => Some("workbench.view.scm"),
         super::problems_view::MARKERS_VIEW_ID => Some("workbench.actions.view.problems"),
         super::output_view::OUTPUT_VIEW_ID => Some("workbench.action.output.toggleOutput"),
-        super::debug_commands::REPL_VIEW_ID => Some("workbench.debug.action.toggleRepl"),
         _ => None,
     }
 }
 
 fn composite_container(item: &'static str) -> &'static str {
-    if item == TESTING_ITEM { TESTING_CONTAINER } else { item }
+    item
 }
 
 /// compositeBarActions.ts `updateFromDragging`: the outer 40% zones force the side, between them `last` stays.
@@ -106,7 +103,6 @@ pub(super) fn composite_label(id: &str, title: &'static str) -> &'static str {
     // These views are registered on demand, after the reference snapshot.
     let localized = match id {
         super::view_panes::FILE_VIEW => crate::nls::localize_key(Some("vs/workbench/contrib/files/browser/explorerViewlet#folders"), title),
-        super::notebook_variables::NOTEBOOK_VARIABLES_VIEW => crate::nls::localize_key(Some("vs/workbench/contrib/notebook/browser/contrib/notebookVariables/notebookVariables#notebookVariables"), title),
         _ => crate::nls::localize_in(id, title),
     };
     match localized {
@@ -119,9 +115,6 @@ impl Workbench {
     /// The containers the activity bar can show (`visibleItems`), pinned or not, in its order: id and title.
     pub(super) fn activity_bar_containers(&self) -> Vec<(&'static str, &'static str)> {
         let mut containers: Vec<_> = VIEW_CONTAINERS.into_iter().filter(|(_, _, _, command, _)| !self.container_hidden_if_empty(command) && self.container_location(command) == super::layout::Part::SideBar).map(|(_, _, title, command, _)| (command, composite_label(command, title))).collect();
-        if self.testing_container_shown() && self.container_location(super::view_locations::TESTING_CONTAINER) == super::layout::Part::SideBar {
-            containers.push((TESTING_ITEM, composite_label(TESTING_CONTAINER, "Testing")));
-        }
         for container in &self.tree_views.containers {
             if self.container_location(container.id) == super::layout::Part::SideBar && !self.shown_views_of(&container.key).is_empty() {
                 containers.push((container.id, super::tree_view::static_id(&container.title)));
@@ -242,7 +235,7 @@ impl Workbench {
     /// it goes before it): on its own bar it moves there (`move`), from another bar it moves to the target's index
     /// (`getTargetIndex`, `CompositeBarModel.add`); either way it opens focused.
     pub(super) fn drop_composite(&mut self, container: &'static str, part: Part, target: Option<(&'static str, bool)>, window: &mut Window, cx: &mut Context<Self>) {
-        let id = if part == Part::SideBar && container == TESTING_CONTAINER { TESTING_ITEM } else { container };
+        let id = container;
         if self.container_location(container) != part {
             self.move_view_container(container, part, window, cx);
             let Some((target, before)) = target else { return };
@@ -765,7 +758,6 @@ impl Workbench {
             return None;
         }
         match self.side_bar_view {
-            SideBarView::Testing => Some("workbench.view.testing"),
             SideBarView::Contributed(id) | SideBarView::Generated(id) => Some(id),
             view => VIEW_CONTAINERS.into_iter().find(|container| container.4 == Some(view)).map(|container| container.3),
         }

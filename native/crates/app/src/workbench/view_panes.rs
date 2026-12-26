@@ -15,10 +15,7 @@ use serde_json::{Value, json};
 
 use super::Workbench;
 use super::extensions_view::VIEWLET_ID as EXTENSIONS_CONTAINER;
-use super::debug_view::{BREAKPOINTS_VIEW, CALL_STACK_VIEW, DEBUG_CONTAINER, LOADED_SCRIPTS_VIEW, VARIABLES_VIEW, WATCH_VIEW};
-use super::notebook_variables::NOTEBOOK_VARIABLES_VIEW;
-use super::testing_view::TESTING_VIEW;
-use super::view_locations::{EXPLORER_CONTAINER, SCM_CONTAINER, SEARCH_CONTAINER, SEARCH_VIEW, TESTING_CONTAINER};
+use super::view_locations::{EXPLORER_CONTAINER, SCM_CONTAINER, SEARCH_CONTAINER, SEARCH_VIEW};
 use super::view_visibility::container_storage_id;
 use crate::split_view::{SashState, SplitView, View};
 
@@ -46,7 +43,6 @@ pub(super) enum PaneContainer {
     Explorer,
     Scm,
     Search,
-    Debug,
     /// extensionsViewlet.ts `ExtensionsViewPaneContainer`: the panes under its search box.
     Extensions,
     /// A container generated for moved views (view_locations.rs), by its id.
@@ -62,7 +58,6 @@ impl PaneContainer {
             PaneContainer::Explorer => "explorer",
             PaneContainer::Scm => "scm",
             PaneContainer::Search => "search",
-            PaneContainer::Debug => "debug",
             PaneContainer::Extensions => EXTENSIONS_CONTAINER,
             PaneContainer::Generated(id) => id,
             PaneContainer::Contributed(id) => id.strip_prefix("workbench.view.extension.").expect("an extension container id"),
@@ -74,7 +69,6 @@ impl PaneContainer {
             PaneContainer::Explorer => EXPLORER_CONTAINER,
             PaneContainer::Scm => SCM_CONTAINER,
             PaneContainer::Search => SEARCH_CONTAINER,
-            PaneContainer::Debug => DEBUG_CONTAINER,
             PaneContainer::Extensions => EXTENSIONS_CONTAINER,
             PaneContainer::Generated(id) | PaneContainer::Contributed(id) => id,
         }
@@ -101,11 +95,8 @@ fn view_weight(id: &str) -> f32 {
         // extensionsViewlet.ts `registerViews`.
         "workbench.views.extensions.installed" => 100.,
         "workbench.views.extensions.popular" => 60.,
-        VARIABLES_VIEW | SCM_CHANGES_VIEW | SCM_HISTORY_VIEW | "extensions.recommendedList" => 40.,
-        TESTING_VIEW | super::testing_coverage_view::TEST_COVERAGE_VIEW => 80.,
-        OUTLINE_VIEW | TIMELINE_VIEW | CALL_STACK_VIEW => 30.,
-        WATCH_VIEW => 10.,
-        LOADED_SCRIPTS_VIEW | NOTEBOOK_VARIABLES_VIEW => 5.,
+        SCM_CHANGES_VIEW | SCM_HISTORY_VIEW | "extensions.recommendedList" => 40.,
+        OUTLINE_VIEW | TIMELINE_VIEW => 30.,
         _ => 20.,
     }
 }
@@ -399,27 +390,7 @@ impl Workbench {
         self.layout_container(PaneContainer::Scm, height, scm, cx);
         self.limit_scm_repositories_pane();
         self.layout_container(PaneContainer::Search, height, vec![(SEARCH_VIEW, false)], cx);
-        let mut debug = self.debug_views();
-        debug.extend(self.shown_views_of("debug").into_iter().map(|id| (id, true)));
-        let created = self.layout_container(PaneContainer::Debug, height, debug, cx);
-        self.limit_breakpoints_pane();
-        // breakpointsView.ts `layoutBody` sets the pane's limits in the first layout, before `restoreViewSizes`.
-        if created {
-            let bottom_gap = self.pane_view_bottom_gap(PaneContainer::Debug);
-            let panes = self.panes_mut(PaneContainer::Debug);
-            let view = panes.view.as_mut().expect("created above");
-            let stored: Vec<_> = view.ids().iter().map(|&id| panes.stored_sizes.get(id).copied()).collect();
-            view.restore_sizes(height + bottom_gap, &stored);
-        }
         self.layout_extensions_panes(height, cx);
-        // testing.contribution.ts: the Test Explorer's `when` is `testing.providerCount > 0`.
-        let mut testing = if self.testing.controllers.is_empty() { Vec::new() } else { vec![(TESTING_VIEW, false)] };
-        // The Test Coverage view's `when` is `testing.isTestCoverageOpen`, ordered after the Test Explorer.
-        if self.selected_coverage().is_some() {
-            testing.push((super::testing_coverage_view::TEST_COVERAGE_VIEW, false));
-        }
-        testing.extend(self.contributed_panes("test"));
-        self.layout_container(PaneContainer::Contributed(TESTING_CONTAINER), height, testing, cx);
         // The contributed containers in the side bar now, not those declared for it: one declared for the panel or the
         // secondary side bar and moved here (`viewContainerLocations`) draws in the side bar too
         // (viewDescriptorService.ts `getViewContainerLocation`).
@@ -595,7 +566,7 @@ impl Workbench {
     /// Whether `dragged`'s views can all move into `container`; the port cannot move the Testing views, and the
     /// Extensions container takes none (`rejectAddedViews`).
     pub(super) fn can_merge_container(&self, dragged: &str, container: &str) -> bool {
-        dragged != container && container != EXTENSIONS_CONTAINER && dragged != TESTING_CONTAINER && !self.views_in(dragged).is_empty()
+        dragged != container && container != EXTENSIONS_CONTAINER && !self.views_in(dragged).is_empty()
     }
 
     /// A `ViewPaneContainer` in the side bar, laid out by `layout_view_panes`: the composite title, then the panes
@@ -613,8 +584,6 @@ impl Workbench {
                 _ if id == SCM_CHANGES_VIEW => crate::nls::localize_in(id, "Source Control").into_owned(),
                 _ if id == SCM_HISTORY_VIEW => crate::nls::localize_in(id, "Source Control Graph").into_owned(),
                 _ if id == SCM_REPOSITORIES_VIEW => crate::nls::localize_in(id, "Source Control Repositories").into_owned(),
-                // The reference titles Testing with a single view "Testing" (ui-pair contributed-panes.json).
-                _ if container == PaneContainer::Contributed(TESTING_CONTAINER) => container_title.into_owned(),
                 pane_title if pane_title.is_empty() => container_title.into_owned(),
                 pane_title if pane_title == container_title => pane_title.into_owned(),
                 pane_title => format!("{container_title}: {pane_title}"),
@@ -865,7 +834,6 @@ impl Workbench {
             || self.focused_action_bar(window) == Some(id)
             || (id == TIMELINE_VIEW && self.timeline_focus_within(window))
             || (id == OUTLINE_VIEW && self.outline_pane.focus.is_focused(window))
-            || (id == super::testing_view::TESTING_VIEW && (self.testing_view.tree_focus.is_focused(window) || self.testing_view.filter.focus.is_focused(window)))
             || self.setting("workbench.view.alwaysShowHeaderActions") == json!(true);
         // paneview.css: the actions are `display: none` until shown, so they take no room from the title.
         let actions = actions.filter(|_| expanded && (show_actions || self.pane_hovered(container, id)));
@@ -923,7 +891,6 @@ impl Workbench {
                 .when(!column, |header| header.child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(self.view_header_text(&title, id == FILE_VIEW))))
                 // paneviewlet.css `.pane-header .description`: 10px after the title, normal weight, only while expanded.
                 .when(id == OPEN_EDITORS_VIEW, |header| header.children(self.open_editors_dirty_badge(cx)))
-                .when(id == BREAKPOINTS_VIEW, |header| header.children(self.breakpoints_hint()))
                 .children(description.filter(|_| expanded).map(|description| {
                     div().ml(px(10.)).text_size(px(12.)).text_color(self.color("panelTitle.inactiveForeground")).overflow_hidden().whitespace_nowrap().child(description)
                 }))

@@ -215,7 +215,7 @@ impl Workbench {
 
     /// callStackWidget.ts frame editors have only `ClickToLocationContribution` of the editor contributions.
     fn in_call_stack_frame(&self) -> bool {
-        self.editors.active().is_some_and(|editor| self.call_stack_frame(editor).is_some())
+        false
     }
 
     /// `ClickToLocationContribution` `onExecute`: the frame's file at the linked word's start, centered when outside

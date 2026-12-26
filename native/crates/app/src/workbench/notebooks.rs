@@ -34,7 +34,6 @@ impl Workbench {
             workbench.change_cell_language(&args, window, cx);
             Outcome::done()
         });
-        self.register_notebook_variable_commands();
         self.commands.register("_resolveNotebookContentProvider", |workbench, _, _, _| Outcome::Ready(Ok(json!(workbench.notebook_types().iter().map(NotebookType::info).collect::<Vec<_>>()))));
         self.commands.register("_executeDataToNotebook", |_, args, _, cx| {
             let view_type = args.first().and_then(Value::as_str).unwrap_or_default().to_owned();

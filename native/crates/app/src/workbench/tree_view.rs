@@ -1000,7 +1000,7 @@ impl Workbench {
             count => count.to_string(),
         };
         let colors = (self.color("list.activeSelectionBackground"), self.foreground_or("list.activeSelectionForeground"), self.theme.color("list.focusOutline").or(self.theme.color("focusBorder")));
-        Some(DraggedTreeItems { view: id, handles, drag_mime_types: controller.drag_mime_types.clone(), uuid: crate::debug::generate_uuid(), label, colors })
+        Some(DraggedTreeItems { view: id, handles, drag_mime_types: controller.drag_mime_types.clone(), uuid: crate::liteedit::generate_uuid(), label, colors })
     }
 
     /// `addExtensionProvidedTransferTypes`: the view's previous drag is released, and an extension that handles
@@ -1035,7 +1035,7 @@ impl Workbench {
             } else {
                 continue;
             };
-            items.push(json!([mime, { "id": crate::debug::generate_uuid(), "asString": value }]));
+            items.push(json!([mime, { "id": crate::liteedit::generate_uuid(), "asString": value }]));
         }
         let request = self.tree_views.drop_requests;
         self.tree_views.drop_requests += 1;

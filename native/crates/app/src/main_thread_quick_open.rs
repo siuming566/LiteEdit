@@ -83,8 +83,6 @@ pub enum Owner {
     NewFile(crate::workbench::new_file::NewFilePicker),
     /// Configure Metered Connection.
     MeteredConnection,
-    /// A pick or input of the debug start flow, answered with the picked handle or the typed value.
-    Debug(Option<futures::channel::oneshot::Sender<Option<String>>>),
     /// `workbench.action.customizeLayout`.
     CustomizeLayout(crate::workbench::customize_layout::CustomizeLayoutPicker),
     /// The name input of New Layout... and Rename Layout...
@@ -141,7 +139,6 @@ impl Workbench {
             Owner::SimpleFileDialog(_) => self.simple_file_dialog_event(id, event, window, cx),
             Owner::SimpleFileDialogPrompt(_) => self.simple_file_dialog_prompt_event(id, event, window, cx),
             Owner::DisplayLanguage(_) => self.display_language_pick_event(id, event, window, cx),
-            Owner::Debug(_) => self.debug_pick_event(id, event, window, cx),
             Owner::CustomizeLayout(_) => self.customize_layout_event(id, event, window, cx),
             Owner::LayoutName(_) => self.layout_name_event(id, event, window, cx),
             Owner::ProfileTemplateImport => self.profile_template_import_event(id, event, window, cx),

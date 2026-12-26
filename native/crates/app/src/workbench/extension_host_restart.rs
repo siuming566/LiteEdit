@@ -50,10 +50,6 @@ impl Workbench {
     /// restart anyway; true when the host stopped.
     pub(crate) fn stop_extension_hosts(&mut self, reason: &str, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
         let mut vetoes = Vec::new();
-        // debugService.ts
-        if !self.debug.sessions.is_empty() {
-            vetoes.push(localize_key(Some("vs/workbench/contrib/debug/browser/debugService#active debug session"), "A debug session is still running that would terminate.").into_owned());
-        }
         // mainThreadCustomEditors.ts `MainThreadCustomEditorModel` of an editable document.
         for document in self.webview_panels.custom_editors.documents.iter().filter(|document| document.editable) {
             let name = uri_parts(&document.resource).ok().and_then(|(_, path)| path.file_name().map(|name| name.to_string_lossy().into_owned())).unwrap_or_default();

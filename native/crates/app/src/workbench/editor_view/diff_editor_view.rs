@@ -878,7 +878,7 @@ impl Workbench {
         }
         match placed_zones.iter().find(|placed| placed.0 == id) {
             Some((_, zone)) => self.diff_zone_view(zone, self.editors.viewport.line_height, content_left, editor.scroll.left).flex_none(),
-            None => self.testing_diff_lens(editor, id, height, content_left).unwrap_or_else(|| div().h(px(height))).flex_none(),
+            None => div().h(px(height)).flex_none(),
         }
     }
 

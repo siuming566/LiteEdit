@@ -413,9 +413,6 @@ impl Workbench {
         if self.container_location(super::extensions_view::VIEWLET_ID) == part {
             tabs.push(CompositeTab { id: super::extensions_view::VIEWLET_ID, title: super::activity_bar_menu::composite_label(super::extensions_view::VIEWLET_ID, "Extensions"), view: super::extensions_view::VIEW_IDS[0] });
         }
-        if self.testing_container_shown() && self.container_location(super::view_locations::TESTING_CONTAINER) == part {
-            tabs.push(CompositeTab { id: super::view_locations::TESTING_CONTAINER, title: super::activity_bar_menu::composite_label(super::view_locations::TESTING_CONTAINER, "Testing"), view: super::testing_view::TESTING_VIEW });
-        }
         for id in self.generated_containers_in(part) {
             let view = self.generated_container_view(id).expect("a container with a view");
             tabs.push(CompositeTab { id, title: super::tree_view::static_id(&self.container_title(id)), view: view.id });
@@ -668,14 +665,6 @@ impl Workbench {
         }
         let when_context = self.view_when_context();
         let mut views: Vec<&'static str> = self.views_in(container).into_iter().filter(|view| self.movable_view_shown(view, &when_context)).map(|view| view.id).collect();
-        // testing.contribution.ts: the Test Explorer comes first while `testing.providerCount > 0`.
-        if container == super::view_locations::TESTING_CONTAINER && !self.testing.controllers.is_empty() {
-            views.insert(0, super::testing_view::TESTING_VIEW);
-        }
-        if container == super::view_locations::TESTING_CONTAINER && self.selected_coverage().is_some() {
-            let after_explorer = usize::from(views.first() == Some(&super::testing_view::TESTING_VIEW));
-            views.insert(after_explorer, super::testing_coverage_view::TEST_COVERAGE_VIEW);
-        }
         // viewPaneContainer.ts `orientation`: a top or bottom panel lays its panes side by side.
         let part = self.container_location(container);
         let horizontal = part == Part::Panel && self.arrangement().panel.is_horizontal();
@@ -1073,10 +1062,6 @@ impl Workbench {
         // The side bar's Extensions and Testing moved here keep their number badges.
         match tab.id {
             super::extensions_view::VIEWLET_ID => self.extensions_badge().map(|(number, description)| NumberBadge { number, description }),
-            super::view_locations::TESTING_CONTAINER => match self.testing_badge() {
-                Some(super::activity::Badge::Number(number)) => Some(NumberBadge { number: number as usize, description: self.testing_badge_description(number) }),
-                _ => None,
-            },
             _ => None,
         }
     }
@@ -1084,10 +1069,7 @@ impl Workbench {
     /// compositeBarActions.ts `getVisibleBadges`: the container's progress badge, else its first icon badge, over its
     /// number badges.
     fn tab_status_badge(&self, tab: &CompositeTab) -> Option<BadgeContent> {
-        let mut badges = self.container_badges(tab.id);
-        if tab.id == super::view_locations::TESTING_CONTAINER {
-            badges.extend(self.testing_badge());
-        }
+        let badges = self.container_badges(tab.id);
         visible_badge(&badges).filter(|content| !matches!(content, BadgeContent::Text(_)) && self.badges_enabled(tab.id))
     }
 

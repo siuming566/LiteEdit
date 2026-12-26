@@ -30,7 +30,6 @@ use crate::keybindings::Chord;
 use super::workspace_actions::recent_openable;
 use crate::menus::{MenuAction, MenuId, TOGGLE_MENU_BAR, menu_actions, mnemonic_menu_label};
 use crate::recently_opened;
-use crate::update::State;
 
 /// GTK 3 Adwaita's `menubar > menuitem`: a 16px minimum height and 4px of padding above and below.
 const NATIVE_MENU_BAR_HEIGHT: f32 = 24.;
@@ -183,14 +182,7 @@ impl Workbench {
         let recent_workspaces = recent.len();
         recent.extend(menu_entries(&self.recently_opened.files));
         let always_on_top = context.get("isWindowAlwaysOnTop") == Some(&Value::Bool(true));
-        let update_item = match self.update_state {
-            State::Idle { .. } => Some((main_label("miCheckForUpdates", "Check for &&Updates..."), "update.checkForUpdate", true)),
-            State::CheckingForUpdates { .. } => Some((main_label("miCheckingForUpdates", "Checking for Updates..."), "update.checking", false)),
-            State::AvailableForDownload { .. } => Some((main_label("miDownloadUpdate", "D&&ownload Available Update"), "update.downloadNow", true)),
-            State::Downloading { .. } => Some((main_label("miDownloadingUpdate", "Downloading Update..."), "update.downloading", false)),
-            State::Ready { .. } => Some((main_label("miRestartToUpdate", "Restart to &&Update"), "update.restartToUpdate", true)),
-            State::Uninitialized | State::Disabled(_) | State::Downloaded { .. } | State::Restarting { .. } => None,
-        };
+        let update_item = None;
         Menubar { menus, keybindings, recent, recent_workspaces, always_on_top, update_item }
     }
 

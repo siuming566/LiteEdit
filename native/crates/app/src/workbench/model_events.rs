@@ -172,7 +172,6 @@ impl Workbench {
         let document = self.editors.active().expect("shown").document();
         let (scheme, path) = (document.scheme.clone(), document.path.clone());
         drop(document);
-        self.schedule_debug_inline_values(cx);
         self.search_editor_edited(&path, change);
         self.format_on_type_content_changed(change);
         self.links_content_changed(change, cx);

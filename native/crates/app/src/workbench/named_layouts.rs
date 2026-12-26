@@ -395,7 +395,7 @@ impl Workbench {
             let default = self.capture_layout_state();
             self.store_default_layout_state(&default);
         }
-        let layout = NamedLayout { id: crate::debug::generate_uuid(), name: name.trim().to_owned() };
+        let layout = NamedLayout { id: crate::liteedit::generate_uuid(), name: name.trim().to_owned() };
         assert!(!layout.name.is_empty(), "A layout needs a name.");
         self.store_layout_state(&layout.id, &state);
         let active = self.active_layout_id();

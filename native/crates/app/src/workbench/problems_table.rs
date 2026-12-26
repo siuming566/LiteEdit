@@ -168,7 +168,7 @@ impl Workbench {
             }
             _ => div().child("-"),
         };
-        let target = json!({ "resource": crate::debug::uri_from_string(&marker.resource), "startLineNumber": marker.start_line, "startColumn": marker.start_column });
+        let target = json!({ "resource": crate::liteedit::uri_from_string(&marker.resource), "startLineNumber": marker.start_line, "startColumn": marker.start_column });
         div()
             .id(("problems-table-row", index))
             .debug_selector(|| format!("problems-table-row-{index}"))

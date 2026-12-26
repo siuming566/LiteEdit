@@ -150,7 +150,7 @@ fn compare_repository_root_paths(one: &str, other: &str) -> std::cmp::Ordering {
 fn scm_provider_storage_key(provider: &Provider) -> String {
     match provider.root_uri.is_null() {
         true => format!("{}:{}", provider.id, provider.label),
-        false => format!("{}:{}:{}", provider.id, provider.label, crate::debug::uri_string(&provider.root_uri)),
+        false => format!("{}:{}:{}", provider.id, provider.label, crate::liteedit::uri_string(&provider.root_uri)),
     }
 }
 

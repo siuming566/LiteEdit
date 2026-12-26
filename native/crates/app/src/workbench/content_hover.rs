@@ -225,8 +225,7 @@ impl Workbench {
         let overrides = Overrides { resource: Some(&resource), override_identifier: Some(&language) };
         let value = |key: &str| settings.get_value(Some(&format!("editor.hover.{key}")), &overrides).unwrap_or(Value::Null);
         HoverSettings {
-            // debugEditorContribution.ts `preventDefaultEditorHover` turns the hover off while the debug hover may show.
-            enabled: if self.debug_hover.lockout { "off".to_owned() } else { value("enabled").as_str().unwrap_or("on").to_owned() },
+            enabled: value("enabled").as_str().unwrap_or("on").to_owned(),
             delay: value("delay").as_u64().unwrap_or(300),
             sticky: value("sticky").as_bool().unwrap_or(true),
             hiding_delay: value("hidingDelay").as_u64().unwrap_or(300),
@@ -948,8 +947,6 @@ impl Workbench {
                 parts.extend(self.definition_link_hover_parts(editor, anchor));
                 parts.extend(self.keybinding_mark_hover_parts(editor, anchor));
                 parts.extend(self.text_decoration_hover_parts(editor, anchor));
-                parts.extend(self.debug_inline_value_hover_parts(editor, anchor));
-                parts.extend(self.coverage_hover_parts(editor, anchor));
                 parts.extend(self.inline_completions_hover_parts(editor, anchor));
                 parts
             }

@@ -194,37 +194,12 @@ impl Workbench {
 
     /// `confirmRemoveFolders` with the `onWillRemoveFolders` vetoes of abstractTaskService.ts and debugService.ts:
     /// `None` when nothing runs against `folders`; else the "Stop and Remove" confirmation, true once what runs stopped.
-    fn confirm_remove_folders(&self, folders: &[WorkspaceFolder], window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::Task<bool>> {
-        // Tasks and debug sessions run in local folders only.
-        let paths: Vec<PathBuf> = folders.iter().filter_map(WorkspaceFolder::local_path).map(Path::to_path_buf).collect();
-        let mut reasons: Vec<String> = Vec::new();
-        for reason in self.debug_remove_folders_veto(&paths) {
-            if !reasons.contains(&reason) {
-                reasons.push(reason);
-            }
-        }
-        if reasons.is_empty() {
-            return None;
-        }
-        let names: Vec<String> = folders.iter().map(|folder| folder.name.clone()).collect();
-        let message = match names.as_slice() {
-            [name] => crate::nls::localize_args("vs/workbench/services/workspaces/browser/abstractWorkspaceEditingService#confirmRemoveFolder", "Remove the folder '{0}'?", &[name]),
-            names => crate::nls::localize_args("vs/workbench/services/workspaces/browser/abstractWorkspaceEditingService#confirmRemoveFolders", "Remove the folders {0}?", &[&names.join(", ")]),
-        };
-        let detail = crate::nls::localize_args("vs/workbench/services/workspaces/browser/abstractWorkspaceEditingService#confirmRemoveFoldersDetail", "{0}\n\nRemoving stops them.", &[&reasons.join("\n")]);
-        let answer = dialog::show_message_box(window, dialog::InTests::Confirm, PromptLevel::Warning, &message, Some(&detail), &[&crate::nls::localize_key(Some("vs/workbench/services/workspaces/browser/abstractWorkspaceEditingService#stopAndRemove"), "Stop and Remove"), &crate::nls::localize_key(Some("vs/platform/dialogs/common/dialogs#cancelButton"), "Cancel")], None, cx);
-        Some(cx.spawn_in(window, async move |workbench, cx| {
-            if !matches!(answer.await, Ok((0, _))) {
-                return false;
-            }
-            let Ok(sessions_ended) = workbench.update_in(cx, |workbench, window, cx| {
-                workbench.stop_debug_sessions_in_folders(&paths, window, cx)
-            }) else {
-                return false;
-            };
-            futures::future::join_all(sessions_ended).await;
-            true
-        }))
+    pub(crate) fn workspace_folders(&self) -> Vec<PathBuf> {
+        self.workspace().map(|workspace| workspace.folders.iter().filter_map(WorkspaceFolder::local_path).map(Path::to_path_buf).collect()).unwrap_or_default()
+    }
+
+    fn confirm_remove_folders(&self, _folders: &[WorkspaceFolder], _window: &mut Window, _cx: &mut Context<Self>) -> Option<gpui::Task<bool>> {
+        None
     }
 
     /// configurationService.ts `doUpdateFolders` and `setFolders`: the workspace file's `folders` written, then the

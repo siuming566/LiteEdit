@@ -437,7 +437,7 @@ impl Workbench {
                 let folding = &editor.folding;
                 return mode == SignalMode::Line && folding.region_at_line(line_number).is_some_and(|index| folding.regions.is_collapsed(index) && folding.regions.get(index).start == line_number);
             }
-            TextPropertySource::Breakpoint => return mode == SignalMode::Line && self.debug.model.breakpoints_in(&resource).any(|breakpoint| breakpoint.line_number() as usize == line_number),
+            TextPropertySource::Breakpoint => return false,
         };
         self.diagnostics.service.read(ReadOptions { resource: Some(&resource), ..ReadOptions::default() }).iter().any(|marker| {
             let on_line = marker.severity == severity && marker.start_line <= line_number && line_number <= marker.end_line;

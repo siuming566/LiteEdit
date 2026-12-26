@@ -599,9 +599,6 @@ impl Workbench {
     /// A managed hover (`ActionViewItem`) traps the focus and gives it back to the element; a delayed one does
     /// neither, and shows nothing when its hover already shows (`showInstantHover`'s identity check).
     fn show_and_focus_hover_for_active_element(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.focus_update_tooltip(window, cx) {
-            return;
-        }
         let Some((id, managed)) = self.focused_hover_target(window) else { return };
         let Some((_, target)) = self.hovers.painted.borrow().get(&id).cloned() else { return };
         if !managed && self.hovers.shown.as_ref().is_some_and(|shown| shown.target.id == id) {
@@ -704,10 +701,7 @@ impl Workbench {
         self.hovers.dismissed = self.hovers.target.is_some();
         self.hovers.locked = false;
         self.hovers.mouse_in_hover = false;
-        if let Some(shown) = self.hovers.shown.take() {
-            if shown.target.content == HoverContent::Update && shown.target.options.sticky {
-                self.update_tooltip_dismissed();
-            }
+        if let Some(_shown) = self.hovers.shown.take() {
             self.hovers.last_hide = Some(cx.background_executor().now());
             cx.notify();
         }
@@ -720,7 +714,7 @@ impl Workbench {
             HoverContent::Action { title, command } => self.keybindings.resolver.append_keybinding(&action_title(command, title), command, &self.key_context(window)),
             HoverContent::Composite { title, container } => self.composite_title(title, container, window),
             HoverContent::LanguageStatus => self.language_status_hover_text(),
-            HoverContent::Update => crate::nls::localize_key(Some("vs/workbench/contrib/update/browser/updateTitleBarEntry#updateIndicator.update"), "Update").into_owned(),
+            HoverContent::Update => String::new(),
             HoverContent::TreeItem { .. } => crate::nls::localize_key(Some("vs/platform/hover/browser/updatableHoverWidget#iconLabel.loading"), "Loading...").into_owned(),
             HoverContent::ScmHistoryItem(index) => self.scm_graph.view_models.get(*index).map(|view_model| self.hover_text(&super::scm_graph_view::history_item_hover(&view_model.history_item), window)).unwrap_or_default(),
         }
@@ -733,10 +727,8 @@ impl Workbench {
             HoverContent::Markdown(markdown) => Some(markdown),
             _ => None,
         };
-        let update = hover.target.content == HoverContent::Update;
         let language_status = match &hover.target.content {
             HoverContent::LanguageStatus => Some(self.language_status_hover(window, cx)),
-            HoverContent::Update => Some(self.update_tooltip(window, cx)),
             _ => None,
         };
         let policy = matches!(hover.target.content, HoverContent::Policy(_)).then(|| {
@@ -781,8 +773,7 @@ impl Workbench {
         let scrolls = is_markdown && !measuring && height > max_height;
         let scrollbar = if scrolls { SCROLLBAR_SIZE } else { 0. };
         let size = Size { width: (content_width + 2. * padding_x + scrollbar).min(MAX_WIDTH - HOVER_BORDER_WIDTH) + HOVER_BORDER_WIDTH, height: if scrolls { max_height } else { height } };
-        // A tooltip shown by itself has no hovered target: it points at where the entry was laid out.
-        let target = if update { self.update_entry_bounds()? } else { hover.target.bounds };
+        let target = hover.target.bounds;
         let target = Bounds { origin: point(f32::from(target.origin.x), f32::from(target.origin.y)), size: Size { width: f32::from(target.size.width), height: f32::from(target.size.height) } };
         let mouse_x = hover.target.mouse_x.filter(|_| hover.target.options.follows_mouse);
         let layout = layout_hover(Size { width: f32::from(viewport.width), height: f32::from(viewport.height) }, target, size, &hover.target.options, mouse_x);
@@ -802,7 +793,7 @@ impl Workbench {
             .top(px(origin.y))
             .when(measuring, |panel| panel.invisible())
             .when(!measuring, |panel| panel.w(px(size.width)))
-            .when(!update && !measuring, |panel| panel.h(px(size.height)))
+            .when(!measuring, |panel| panel.h(px(size.height)))
             // The wheel over a scrolling hover moves its contents, not what is under it.
             .when(scrolls, |panel| panel.occlude())
             .px(px(padding_x))

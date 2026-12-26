@@ -78,7 +78,7 @@ impl OpenEditor {
     /// `getEditorOptions`, simpleCommentEditor.ts, referencesWidget.ts, testResultsOutput.ts and cellEditorOptions.ts.
     /// The one list `scroll_height` and the workbench's `scroll_beyond_last_line` (overview ruler, minimap) share.
     pub fn forces_scroll_beyond_off(&self) -> bool {
-        self.peek_preview.is_some() || matches!(self.document().scheme.as_str(), crate::workbench::walkthrough_part::SNIPPET_SCHEME | crate::workbench::comments::INPUT_SCHEME | crate::testing::TEST_DATA_SCHEME | crate::notebook::CELL_SCHEME)
+        self.peek_preview.is_some() || matches!(self.document().scheme.as_str(), crate::workbench::walkthrough_part::SNIPPET_SCHEME | crate::workbench::comments::INPUT_SCHEME | crate::notebook::CELL_SCHEME)
     }
 
     /// `_getContentHeight` with `scrollBeyondLastLine`, at least the viewport.

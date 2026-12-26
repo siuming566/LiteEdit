@@ -11,7 +11,6 @@ use serde_json::{Map, Value, json};
 
 use super::Workbench;
 use crate::commands::Outcome;
-use crate::debug::configuration::{Interactive, interactive_variables, replace_variables};
 use crate::editor::utf16_column;
 use crate::main_thread_quick_open::Owner;
 use crate::quick_input::{Entry, Item, Kind, QuickInput};
@@ -115,157 +114,13 @@ fn default_input_description() -> String {
 /// `resolveWithInteraction(folder, config, section, variableToCommandMap)`: each `${command:...}` runs its command
 /// (named through `commands`, a debugger's `variables`) with the configuration resolved so far, each `${input:...}`
 /// asks as its `inputs` entry says. The variables with their values, or `None` when the user cancels a prompt.
-pub(super) async fn resolve_with_interaction(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContext, config: &Value, section: &str, inputs: Option<&[Value]>, commands: &Map<String, Value>) -> Result<Option<Vec<(String, String)>>, String> {
-    let mut resolved: Vec<(String, String)> = Vec::new();
-    for variable in interactive_variables(config) {
-        let value = match &variable {
-            Interactive::Command(name) => {
-                let command = commands.get(name).and_then(Value::as_str).unwrap_or(name).to_owned();
-                let mut so_far = config.clone();
-                replace_variables(&mut so_far, &resolved);
-                match run_command(this, cx, &command, vec![so_far]).await? {
-                    Value::Null => None,
-                    Value::String(text) => Some(text),
-                    _ => return Err(command_variable_error(&command)),
-                }
-            }
-            Interactive::Input(name) => {
-                let Some(inputs) = inputs else { return Err(no_input_section_error(name)) };
-                show_user_input(this, cx, section, name, inputs, commands).await?
-            }
-        };
-        // A cancelled prompt (or a command without a value) skips the whole flow.
-        let Some(value) = value else { return Ok(None) };
-        resolved.push((variable.variable(), value));
-    }
-    Ok(Some(resolved))
+pub(super) async fn resolve_with_interaction(_this: &WeakEntity<Workbench>, _cx: &mut AsyncWindowContext, _config: &Value, _section: &str, _inputs: Option<&[Value]>, _commands: &Map<String, Value>) -> Result<Option<Vec<(String, String)>>, String> {
+    Ok(Some(Vec::new()))
 }
 
 /// `resolveWithInteractionReplace`: the configuration with its interactive variables replaced.
-pub(super) async fn resolve_with_interaction_replace(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContext, mut config: Value, section: &str, inputs: Option<&[Value]>, commands: &Map<String, Value>) -> Result<Option<Value>, String> {
-    let Some(resolved) = resolve_with_interaction(this, cx, &config, section, inputs, commands).await? else { return Ok(None) };
-    replace_variables(&mut config, &resolved);
+pub(super) async fn resolve_with_interaction_replace(_this: &WeakEntity<Workbench>, _cx: &mut AsyncWindowContext, config: Value, _section: &str, _inputs: Option<&[Value]>, _commands: &Map<String, Value>) -> Result<Option<Value>, String> {
     Ok(Some(config))
-}
-
-/// `showUserInput`: a `promptString` input box, a `pickString` pick or a `command` input, the last value picked or
-/// typed (`configResolveInputLru`) offered first.
-async fn show_user_input(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContext, section: &str, variable: &str, inputs: &[Value], commands: &Map<String, Value>) -> Result<Option<String>, String> {
-    let Some(info) = inputs.iter().rev().find(|input| input["id"] == variable) else {
-        return Err(undefined_input_error(variable));
-    };
-    let kind = info["type"].as_str().unwrap_or_default();
-    let missing = |attribute: &str| input_missing_attribute_error(variable, kind, attribute);
-    let key = format!("{section}.{variable}");
-    let previous = this.update(cx, |workbench, _| read_input_lru(&workbench.workspace_storage.lock().unwrap()).into_iter().find(|(stored, _)| *stored == key).map(|(_, value)| value)).map_err(|_| "Canceled".to_owned())?;
-    let top = commands.get(&format!("input:{variable}")).and_then(Value::as_str).map(str::to_owned).or(previous).or_else(|| info["default"].as_str().map(str::to_owned));
-    match kind {
-        "promptString" => {
-            let Some(description) = info["description"].as_str() else { return Err(missing("description")) };
-            let password = info["password"] == true;
-            let mut input = QuickInput::new(0, Kind::InputBox);
-            input.prompt = Some(description.to_owned());
-            input.ignore_focus_out = true;
-            input.password = password;
-            if let Some(value) = top {
-                input.set_value(value);
-            }
-            let answer = ask(this, cx, input).await?;
-            if let Some(value) = &answer
-                && !password
-            {
-                store_input(this, cx, &key, value);
-            }
-            Ok(answer)
-        }
-        "pickString" => {
-            let Some(description) = info["description"].as_str() else { return Err(missing("description")) };
-            let Some(options) = info["options"].as_array() else { return Err(missing("options")) };
-            let mut picks: Vec<(String, Item)> = Vec::new();
-            for option in options {
-                let (value, label) = match option {
-                    Value::String(value) => (value.clone(), None),
-                    _ => match option["value"].as_str() {
-                        Some(value) => (value.to_owned(), option["label"].as_str()),
-                        None => return Err(missing("value")),
-                    },
-                };
-                let label = label.map_or_else(|| value.clone(), |label| format!("{label}: {value}"));
-                let mut item = Item { label, ..Item::default() };
-                if info["default"].as_str() == Some(value.as_str()) {
-                    item.description = Some(default_input_description());
-                    picks.insert(0, (value, item));
-                } else if top.as_deref() == Some(value.as_str()) {
-                    picks.insert(0, (value, item));
-                } else {
-                    picks.push((value, item));
-                }
-            }
-            let mut input = QuickInput::new(0, Kind::QuickPick);
-            input.placeholder = Some(description.to_owned());
-            input.match_on_detail = true;
-            input.ignore_focus_out = true;
-            input.set_items(picks.iter().enumerate().map(|(handle, (_, item))| Entry::Item(Item { handle: handle as i64, ..item.clone() })).collect());
-            let picked = ask(this, cx, input).await?.and_then(|handle| handle.parse::<usize>().ok()).map(|index| picks[index].0.clone());
-            if let Some(value) = &picked {
-                store_input(this, cx, &key, value);
-            }
-            Ok(picked)
-        }
-        "command" => {
-            let Some(command) = info["command"].as_str() else { return Err(missing("command")) };
-            let args = if info["args"].is_null() { Vec::new() } else { vec![info["args"].clone()] };
-            match run_command(this, cx, command, args).await? {
-                Value::Null => Ok(None),
-                Value::String(text) => Ok(Some(text)),
-                _ => Err(input_command_error(variable, command)),
-            }
-        }
-        _ => Err(unknown_input_type_error(variable)),
-    }
-}
-
-/// `quickInputService.input` or `pick`: the typed value, or the picked item's handle.
-async fn ask(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContext, input: QuickInput) -> Result<Option<String>, String> {
-    let (sender, receiver) = oneshot::channel();
-    this.update_in(cx, |workbench, window, cx| {
-        let id = workbench.quick_inputs.add(input, Owner::Debug(Some(sender)));
-        workbench.show_quick_input(id, window, cx);
-        workbench.flush_quick_input_events(window, cx);
-    })
-    .map_err(|_| "Canceled".to_owned())?;
-    Ok(receiver.await.ok().flatten())
-}
-
-async fn run_command(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContext, command: &str, args: Vec<Value>) -> Result<Value, String> {
-    let outcome = this.update_in(cx, |workbench, window, cx| workbench.execute_command(command, args, window, cx)).map_err(|_| "Canceled".to_owned())?;
-    let result = match outcome {
-        Outcome::Ready(result) => result,
-        Outcome::Pending(receiver) => receiver.await.map_err(|_| "Canceled".to_owned())?,
-    };
-    result.map_err(|error| error["message"].as_str().or(error.as_str()).unwrap_or_default().to_owned())
-}
-
-/// `readInputLru`: `LRUCache.toJSON`'s `[key, value]` pairs, oldest first.
-fn read_input_lru(storage: &storage::Storage) -> Vec<(String, String)> {
-    storage.get(LAST_INPUT_KEY).and_then(|contents| serde_json::from_str(contents).ok()).unwrap_or_default()
-}
-
-/// `storeInputLru(lru.set(key, value))`: the pair moves to the newest end, the oldest past five go.
-fn store_input(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContext, key: &str, value: &str) {
-    let _ = this.update(cx, |workbench, _| {
-        let mut storage = workbench.workspace_storage.lock().unwrap();
-        let lru = with_input(read_input_lru(&storage), key, value);
-        storage.set(LAST_INPUT_KEY, json!(lru).to_string());
-    });
-}
-
-fn with_input(mut lru: Vec<(String, String)>, key: &str, value: &str) -> Vec<(String, String)> {
-    lru.retain(|(stored, _)| stored != key);
-    lru.push((key.to_owned(), value.to_owned()));
-    let excess = lru.len().saturating_sub(LAST_INPUT_SIZE);
-    lru.drain(..excess);
-    lru
 }
 
 #[cfg(test)]

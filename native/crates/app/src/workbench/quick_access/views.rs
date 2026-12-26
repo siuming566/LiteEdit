@@ -10,8 +10,6 @@ use crate::workbench::keyboard::ViewWhenContext;
 use crate::filters::{fuzzy_contains, matches_fuzzy_separate};
 use crate::quick_input::{Entry, Item};
 use crate::workbench::Workbench;
-use crate::workbench::debug_commands::REPL_VIEW_ID;
-use crate::workbench::debug_view::{DEBUG_CONTAINER, DEBUG_WELCOME_VIEW};
 use crate::workbench::layout::Part;
 use crate::workbench::view_locations::{MovableView, is_generated_container};
 use crate::workbench::view_panes::{OPEN_EDITORS_VIEW, OUTLINE_VIEW, SCM_REPOSITORIES_VIEW, TIMELINE_VIEW};
@@ -25,8 +23,6 @@ pub const PLACEHOLDER: &str = "Type the name of a view or output channel to open
 pub enum ViewTarget {
     /// A container's open command or a view's `<view id>.focus`.
     Command(String),
-    /// A debug session whose console shows.
-    DebugConsole(String),
     OutputChannel(String),
 }
 
@@ -102,20 +98,10 @@ impl Workbench {
         // Every view whose `when` holds, by container.
         let when_context = self.view_when_context();
         for (_, container, title) in self.containers_by_location() {
-            if container == DEBUG_CONTAINER && self.debug_views().iter().any(|(id, _)| *id == DEBUG_WELCOME_VIEW) {
-                picks.push(command(&crate::nls::localize_in(DEBUG_WELCOME_VIEW, "Run"), &title, format!("{DEBUG_WELCOME_VIEW}.focus")));
-            }
             for view in self.views_in(container) {
                 if self.view_when_holds(&view, &when_context) {
                     picks.push(command(view.name, &title, format!("{}.focus", view.id)));
                 }
-            }
-        }
-
-        // debugSession.ts `hasSeparateRepl`.
-        for session in &self.debug.sessions {
-            if session.parent.is_none() || session.options["repl"] != "mergeWithParent" {
-                picks.push(ViewPick { label: session.name.clone(), container_label: crate::nls::localize_key(Some("vs/workbench/contrib/quickaccess/browser/viewQuickAccess#debugConsoles"), "Debug Console").into_owned(), accept: Accept::View(ViewTarget::DebugConsole(session.id.clone())) });
             }
         }
 
@@ -137,13 +123,6 @@ impl Workbench {
     pub(super) fn accept_view_pick(&mut self, target: ViewTarget, window: &mut Window, cx: &mut Context<Self>) {
         match target {
             ViewTarget::Command(id) => drop(self.execute_command(&id, Vec::new(), window, cx)),
-            ViewTarget::DebugConsole(session) => {
-                let focus = self.debug.focus_target(Some(&session), None);
-                self.set_debug_focus(focus, crate::workbench::debug_service::Reveal::PreservingFocus, window, cx);
-                if !self.is_view_visible(REPL_VIEW_ID) {
-                    drop(self.execute_command(&format!("{REPL_VIEW_ID}.focus"), Vec::new(), window, cx));
-                }
-            }
             ViewTarget::OutputChannel(id) => self.show_output_channel(&id, false, window, cx),
         }
     }

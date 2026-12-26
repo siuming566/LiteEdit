@@ -23,3 +23,39 @@ pub(crate) fn menu_entry(entry: &Entry) -> bool {
         Entry::Submenu { submenu, .. } => !matches!(submenu, MenuId::MenubarDebugMenu | MenuId::MenubarTerminalMenu),
     }
 }
+
+pub fn uri_from_string(uri: &str) -> serde_json::Value {
+    match crate::editor_history::file_path(uri) {
+        Some(path) => exthost::scan::file_uri(std::path::Path::new(&path)),
+        None => {
+            let (scheme, path) = uri.split_once(':').unwrap_or(("file", uri));
+            serde_json::json!({ "$mid": 1, "scheme": scheme, "authority": "", "path": path, "query": "", "fragment": "" })
+        }
+    }
+}
+
+pub fn uri_string(uri: &serde_json::Value) -> String {
+    let part = |key: &str| uri[key].as_str().unwrap_or_default();
+    let mut text = crate::editor::uri_string(part("scheme"), std::path::Path::new(part("path")));
+    if !part("authority").is_empty() {
+        text = text.replacen(':', &format!("://{}", part("authority")), 1);
+    }
+    if !part("query").is_empty() {
+        text.push('?');
+        text.push_str(part("query"));
+    }
+    if !part("fragment").is_empty() {
+        text.push('#');
+        text.push_str(part("fragment"));
+    }
+    text
+}
+
+pub fn generate_uuid() -> String {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).expect("the OS random source is readable");
+    bytes[6] = bytes[6] & 0x0f | 0x40;
+    bytes[8] = bytes[8] & 0x3f | 0x80;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
+}

@@ -158,20 +158,6 @@ impl Workbench {
                 let (count, description) = self.extensions_badge().unwrap_or_default();
                 badges.push(number(count as u64, &|_| description.clone()));
             }
-            "workbench.view.testing" => badges.extend(self.testing_badge().map(|badge| {
-                let description = match (&badge, describe) {
-                    (_, false) => String::new(),
-                    (Badge::Number(count), true) => self.testing_badge_description(*count),
-                    (Badge::Icon("loading~spin"), true) => crate::nls::localize_key(Some("vs/workbench/contrib/testing/browser/testingExplorerView#testingRunningBadge"), "Tests are running").into_owned(),
-                    (_, true) => crate::nls::localize_key(Some("vs/workbench/contrib/testing/browser/testingExplorerView#testingContinuousBadge"), "Tests are being watched for changes").into_owned(),
-                };
-                (badge, description)
-            })),
-            // debugService.ts `onDidChangeCallStack`: the Call Stack's container counts the sessions without a parent.
-            "workbench.view.debug" => {
-                let sessions = self.debug.sessions.iter().filter(|session| session.parent.is_none()).count() as u64;
-                badges.push(number(sessions, &|count| if count == 1 { crate::nls::localize_key(Some("vs/workbench/contrib/debug/browser/debugService#1activeSession"), "1 active session").into_owned() } else { crate::nls::localize_args("vs/workbench/contrib/debug/browser/debugService#nActiveSessions", "{0} active sessions", &[&count.to_string()]) }));
-            }
             _ => {}
         }
         badges

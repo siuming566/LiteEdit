@@ -9,9 +9,6 @@ mod action_bar;
 mod actions;
 mod part_navigation;
 mod activity_bar_menu;
-mod breakpoint_widget;
-mod inline_breakpoints;
-mod coverage_decorations;
 mod bulk_text_edits;
 mod configuration;
 mod configuration_migration;
@@ -25,11 +22,6 @@ mod configuration_resolver;
 mod context_menu;
 mod menu_hide;
 pub mod custom_editors;
-mod call_stack_menu;
-mod variable_menu;
-mod debug_commands;
-mod debug_console;
-mod debug_memory;
 mod problems_quick_fix;
 mod problems_table;
 pub(crate) mod modal_editor_group;
@@ -37,25 +29,7 @@ mod problems_view;
 mod refactor_preview;
 mod view_containers;
 mod view_visibility;
-mod debug_toolbar;
-mod debug_visualizers;
-mod debug_dynamic;
-pub(crate) mod debug_service;
-mod debug_view;
-mod disassembly_view;
-mod testing_continuous;
-mod testing_filter;
-mod testing_gutter;
-mod testing_message_colorizer;
-mod testing_peek;
-mod testing_coverage_view;
-mod testing_results;
-mod testing_item_menu;
-mod testing_profiles;
-pub(crate) mod testing_service;
-mod testing_view;
 mod define_keybinding;
-mod exception_widget;
 mod floating_menu;
 mod diagnostics;
 mod dialog_view;
@@ -112,8 +86,6 @@ pub(crate) mod command_line;
 mod shell_command;
 mod relauncher;
 pub(crate) mod title_bar_style;
-mod update;
-mod update_title_bar;
 pub(crate) mod customize_layout;
 mod quick_pick_pin;
 pub(crate) mod perf_view;
@@ -158,7 +130,6 @@ pub mod interactive;
 mod kernel_picker;
 pub(crate) mod named_layouts;
 mod notebook_editor;
-mod notebook_variables;
 mod repl_notebook;
 mod notebook_outline;
 mod notebook_status_bar;
@@ -226,9 +197,6 @@ mod comments_view;
 mod color_picker;
 mod standalone_color_picker;
 mod inlay_hints;
-mod debug_inline_values;
-mod debug_hover;
-mod debug_console_find;
 mod rename;
 mod links;
 mod selection_ranges;
@@ -267,7 +235,6 @@ mod title_bar_actions;
 use title_bar_actions::TITLE_BAR_LEADING_GROUP;
 mod window_title;
 mod type_navigation;
-pub(crate) mod unattended_restart;
 mod unicode_highlight;
 mod unusual_line_terminators;
 pub(crate) mod scm_actions;
@@ -327,7 +294,7 @@ const COMMAND_CENTER: &str = "title-command-center";
 /// titlebarPart.ts `actionToolBar`: the editor, layout and global actions.
 const TITLE_ACTIONS: &str = "title-actions";
 const ACTIVITY_ITEM_GROUP: &str = "activity-item";
-const TITLE_BAR_TOOLBARS: [&str; 3] = [COMMAND_CENTER, update_title_bar::TOOLBAR, TITLE_ACTIONS];
+const TITLE_BAR_TOOLBARS: [&str; 2] = [COMMAND_CENTER, TITLE_ACTIONS];
 
 pub struct Workbench {
     pub theme: Theme,
@@ -416,9 +383,6 @@ pub struct Workbench {
     pub(crate) native_title_bar: bool,
     /// `window.controlsStyle` is `hidden` when the app started, which applies after a restart too.
     window_controls_hidden: bool,
-    /// The update service's last state (update.ts `UpdateContribution.state`).
-    update_state: crate::update::State,
-    update_title_bar: update_title_bar::UpdateTitleBar,
     user_activity: user_activity::UserActivity,
     welcome: welcome_page::WelcomePage,
     playground: walkthrough_part::Playground,
@@ -481,9 +445,6 @@ pub struct Workbench {
     paste_edits: paste_edits::PasteEdits,
     code_lenses: code_lens::CodeLenses,
     inlay_hints: inlay_hints::InlayHints,
-    debug_inline_values: debug_inline_values::DebugInlineValues,
-    debug_hover: debug_hover::DebugHover,
-    disassembly_view: disassembly_view::DisassemblyView,
     color_detector: color_detector::ColorDetector,
     inline_completions: inline_completions::InlineCompletions,
     language_detection: language_detection::LanguageDetection,
@@ -520,7 +481,6 @@ pub struct Workbench {
     status_bar_focus: FocusHandle,
     /// contentHoverWidget.ts: the hover's container is focusable (`tabIndex = 0`) inside the editor's DOM node.
     content_hover_focus: FocusHandle,
-    debug_hover_focus: FocusHandle,
     /// standaloneColorPickerWidget.ts: the standalone color picker's body is focusable (`tabIndex = 0`) inside the editor's DOM node.
     standalone_color_picker_focus: FocusHandle,
     /// hoverWidget.ts: the workbench hover's container is focusable (`tabIndex = 0`).
@@ -554,7 +514,6 @@ pub struct Workbench {
     pub search_editor_widget: search_editor_widget::SearchEditorWidget,
     pub webview_panels: webview_panels::WebviewPanels,
     notebook_views: notebook_editor::NotebookViews,
-    notebook_variables: notebook_variables::NotebookVariables,
     /// breadcrumbsControl.ts `_updateEditorTypeControl` per group: computed when the group's active editor (or the
     /// two settings) changes, keyed by that state, never when extensions register editors afterwards.
     editor_type_controls: std::cell::RefCell<HashMap<u32, (String, Option<editor_type_picker::EditorTypes>)>>,
@@ -670,9 +629,6 @@ pub struct Workbench {
     lifecycle: lifecycle::Lifecycle,
     text_file_editor_tracker: text_file_editor_tracker::TextFileEditorTracker,
     banner: banner::Banner,
-    pub debug: debug_service::DebugService,
-    debug_view: debug_view::DebugView,
-    debug_console: debug_console::DebugConsole,
     problems: problems_view::ProblemsView,
     problems_quick_fixes: problems_quick_fix::ProblemsQuickFixes,
     /// scrollLocking.ts `paneInitialScrollTop`: each visible code editor's model id and its scroll position when tracked.
@@ -682,10 +638,6 @@ pub struct Workbench {
     comments: comments::Comments,
     problems_focus: FocusHandle,
     refactor_preview: refactor_preview::RefactorPreview,
-    breakpoint_widget: Option<breakpoint_widget::BreakpointWidget>,
-    pub testing: testing_service::TestingService,
-    testing_view: testing_view::TestingView,
-    testing_peek: Option<testing_peek::TestingPeek>,
     multi_diff_layout_logs: Vec<editor_view::multi_diff_editor_view::MultiDiffLayoutLog>,
     multi_diff_sash: editor_view::multi_diff_editor_view::MultiDiffSash,
     diff_sash: editor_view::diff_sash::DiffSash,
@@ -712,9 +664,6 @@ impl Render for Workbench {
         self.follow_marker_navigation_cursor();
         self.follow_references_peek_editor();
         self.follow_hierarchy_peek_editor(window, cx);
-        self.sync_stack_frame_columns();
-        self.sync_inline_breakpoints(cx);
-        self.sync_inline_coverage(cx);
         // The floating widgets sit on the rows of each file's diff, recomputed after an edit.
         self.update_multi_diff_editor(cx);
         self.append_multi_diff_layout_logs();
@@ -727,7 +676,6 @@ impl Render for Workbench {
         self.refresh_selection_highlights(window);
         self.refresh_document_highlights(window, cx);
         self.refresh_outline_pane(cx);
-        self.mark_debug_views_created();
         self.update_webview_panels(window, cx);
         self.update_notebook_views(window, cx);
         self.update_diff_editor(cx);
@@ -747,7 +695,6 @@ impl Render for Workbench {
         self.send_notebook_visible_ranges();
         self.render_notebook_cell_lists();
         self.follow_content_hover_editor(window, cx);
-        self.follow_debug_hover_editor(window, cx);
         self.follow_standalone_color_picker_focus(window, cx);
         self.follow_hover_accessible_view(window, cx);
         self.follow_rename_editor_state(window, cx);
@@ -756,7 +703,6 @@ impl Render for Workbench {
         self.accessibility_frame(cx);
         self.update_metered_connection(cx);
         self.check_relaunch_settings(window, cx);
-        self.sync_update_settings(cx);
         self.welcome_page_frame(window, cx);
         self.follow_customize_layout(window, cx);
         let viewport = window.viewport_size();
@@ -810,12 +756,7 @@ impl Render for Workbench {
             .child(grid)
             // Linux, a frameless window: its edges resize it, under the overlays.
             .children(title_bar_style::resize_edges(window))
-            .children(self.debug_toolbar(window, cx))
             .children(self.breadcrumbs_picker_widget(window, cx))
-            .when(self.debug_view.toolbar_drag.is_some(), |root| {
-                root.on_mouse_move(cx.listener(|workbench, event, window, cx| workbench.drag_debug_toolbar(event, window, cx)))
-                    .on_mouse_up(gpui::MouseButton::Left, cx.listener(|workbench, _, _, _| workbench.end_debug_toolbar_drag()))
-            })
             .children(modal_editor)
             .children(profile_icon_picker)
             // The quick input lives in the workbench container, inside the window border as the grid.
@@ -834,10 +775,6 @@ impl Render for Workbench {
                 workbench.hover_modifiers_changed(event.modifiers.alt, cx);
                 workbench.menubar_modifiers_changed(event.modifiers, window, cx);
                 workbench.dialog_modifiers_changed(event.modifiers, cx);
-                // The debug toolbar's items swap to their alt commands while Alt is held.
-                if workbench.debug.state() != crate::debug::session::State::Inactive {
-                    cx.notify();
-                }
                 if let Some(input) = workbench.quick_inputs.current_mut() {
                     input.modifiers_changed(event.modifiers);
                     workbench.flush_quick_input_events(window, cx);
@@ -913,8 +850,6 @@ impl Workbench {
             title_bar_press: Default::default(),
             native_title_bar: false,
             window_controls_hidden: false,
-            update_state: crate::update::State::Uninitialized,
-            update_title_bar: Default::default(),
             user_activity: Default::default(),
             welcome: Default::default(),
             playground: Default::default(),
@@ -966,9 +901,6 @@ impl Workbench {
             paste_edits: Default::default(),
             code_lenses: Default::default(),
             inlay_hints: Default::default(),
-            debug_inline_values: Default::default(),
-            debug_hover: debug_hover::DebugHover::new(cx),
-            disassembly_view: disassembly_view::DisassemblyView::new(cx),
             color_detector: Default::default(),
             inline_completions: Default::default(),
             language_detection: Default::default(),
@@ -996,7 +928,6 @@ impl Workbench {
             banner: banner::Banner::new(cx),
             status_bar_focus: cx.focus_handle().tab_stop(true),
             content_hover_focus: cx.focus_handle(),
-            debug_hover_focus: cx.focus_handle(),
             standalone_color_picker_focus: cx.focus_handle(),
             workbench_hover_focus: cx.focus_handle(),
             tab_focus_toggle: None,
@@ -1022,7 +953,6 @@ impl Workbench {
             search_editor_widget: search_editor_widget::SearchEditorWidget::new(cx),
             webview_panels: Default::default(),
             notebook_views: notebook_editor::NotebookViews::new(cx),
-            notebook_variables: Default::default(),
             editor_type_controls: Default::default(),
             memento_custom_editors: None,
             scm: scm_view::ScmView::new(cx),
@@ -1097,9 +1027,6 @@ impl Workbench {
             dialogs: Vec::new(),
             lifecycle: Default::default(),
             text_file_editor_tracker: Default::default(),
-            debug: Default::default(),
-            debug_view: debug_view::DebugView::new(cx),
-            debug_console: debug_console::DebugConsole::new(cx),
             problems: problems_view::ProblemsView::new(cx),
             problems_quick_fixes: Default::default(),
             locked_scroll_panes: Vec::new(),
@@ -1107,10 +1034,6 @@ impl Workbench {
             comments: comments::Comments::new(cx),
             problems_focus: cx.focus_handle().tab_stop(true),
             refactor_preview: Default::default(),
-            breakpoint_widget: None,
-            testing: Default::default(),
-            testing_view: testing_view::TestingView::new(cx),
-            testing_peek: None,
             multi_diff_layout_logs: Vec::new(),
             multi_diff_sash: Default::default(),
             diff_sash: Default::default(),
@@ -1421,8 +1344,6 @@ impl Workbench {
         self.reveal_active_file();
         self.record_editor_history();
         self.capture_notebook_status_editor();
-        self.init_notebook_variables_view(None, cx);
-        self.notebook_variables_editor_changed(cx);
         self.drop_closed_search_editors();
         self.drop_closed_playground();
         self.sync_walkthrough_tabs();
@@ -1442,7 +1363,6 @@ impl Workbench {
         self.sync_comment_widgets();
         self.refresh_commenting_ranges(false, cx);
         self.inlay_hints_model_changed(cx);
-        self.update_debug_inline_values(cx);
         self.color_detector_model_changed(cx);
         self.inline_completions_model_changed(cx);
         self.language_detection_model_changed(cx);
@@ -1567,23 +1487,14 @@ impl Workbench {
             .pl(px(8.))
             .border_1()
             .rounded(px(6.))
-            .bg(self.color(if self.command_center_debugging() { "commandCenter.debuggingBackground" } else { "commandCenter.background" }))
+            .bg(self.color("commandCenter.background"))
             .border_color(self.color(if active { "commandCenter.border" } else { "commandCenter.inactiveBorder" }))
             .text_color(if active { self.color("commandCenter.foreground") } else { foreground })
             .hover(|center| center.bg(self.color("commandCenter.activeBackground")).border_color(self.color("commandCenter.activeBorder")).text_color(self.color("commandCenter.activeForeground")))
             .text_size(px(12.))
             // `.command-center-center.multiple`: 12px padding on each side, outside the 38vw; compact mode's toolbars
             // share the width (`flex: 1`) around commandCenterControl.ts's `circleSmallFilled` spacer.
-            .map(|center| match self.command_center_debug_actions(window, cx) {
-                Some(actions) => center
-                    .w(px((viewport_width * 0.38).min(600.) + 2. + 24.))
-                    .pl(px(12.))
-                    .pr(px(12.))
-                    .child(actions.flex_1().min_w_0().overflow_hidden())
-                    .child(div().debug_selector(|| "command-center-spacer".into()).px(px(8.)).opacity(0.5).child(self.icon("circle-small-filled", 16., 16., self.color("commandCenter.foreground"))))
-                    .child(div().debug_selector(|| "command-center-label".into()).flex_1().min_w_0().child(div().pl(px(8.)).child(self.command_center_label()))),
-                None => center.child(div().debug_selector(|| "command-center-label".into()).min_w_0().overflow_hidden().whitespace_nowrap().child(self.command_center_label())),
-            })
+            .child(div().debug_selector(|| "command-center-label".into()).min_w_0().overflow_hidden().whitespace_nowrap().child(self.command_center_label()))
             .child(self.hover_target("command-center", HoverContent::Text(self.command_center_tooltip()), HoverOptions::instant()))
             .on_mouse_down(MouseButton::Right, cx.listener(show_command_center_context_menu))
             // A Cmd+click belongs to the title's menu, which upstream takes in the capture phase.
@@ -1593,7 +1504,7 @@ impl Workbench {
                 }
             }));
         let toolbars = self.title_bar_toolbars(window);
-        let [command_center_bar, update_bar, actions_bar] = toolbars;
+        let [command_center_bar, actions_bar] = toolbars;
         // The glass button has no toolbar container: its bar is forgotten here, whether the button shows or not.
         for bar in toolbars.into_iter().chain([menubar::GLASS_BUTTON_BAR]) {
             self.forget_action_bar_items(bar);
@@ -1772,7 +1683,6 @@ impl Workbench {
                     .gap(px(4.))
                     .when(OS == Os::Windows, |actions| actions.occlude())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .when(!compact, |actions| actions.children(self.update_title_bar_entry(update_bar, !auxiliary, cx)))
                     .child(title_bar_toolbar(actions_bar, div().flex().gap(px(4.)).children(actions), cx)),
             )
             // With the window controls drawn, the toolbar ends at their three 46px buttons. A child, not padding: with the
@@ -1833,7 +1743,7 @@ impl Workbench {
     }
 
     /// The title bar toolbars of `window`: an editor window's are bars of their own, named after its part.
-    fn title_bar_toolbars(&self, window: &Window) -> [&'static str; 3] {
+    fn title_bar_toolbars(&self, window: &Window) -> [&'static str; 2] {
         match self.auxiliary_part_of_window(window) {
             Some(part) => TITLE_BAR_TOOLBARS.map(|bar| self.part_action_bar(bar, part)),
             None => TITLE_BAR_TOOLBARS,
@@ -1912,7 +1822,6 @@ impl Workbench {
                 .when(view.is_some(), |icon| icon.on_click(cx.listener(move |workbench, event: &ClickEvent, window, cx| workbench.activity_item_clicked(active, command, event, window, cx))));
             (command, item)
         }).collect();
-        items.extend(self.testing_activity_item(hover, window, cx).map(|item| ("workbench.view.testing", item)));
         items.extend(self.contributed_activity_items(hover, window, cx));
         items.extend(self.generated_activity_items(hover, window, cx));
         let order = self.activity_bar_containers();
@@ -1985,17 +1894,6 @@ impl Workbench {
         self.show_context_menu_beside(actions, &context, self.manage_bounds.get(), window, cx);
     }
 
-    /// The Testing container shows while it has a view (`hideIfEmpty`).
-    fn testing_activity_item(&self, hover: HoverOptions, window: &Window, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
-        if !self.testing_container_shown() || self.container_location(view_locations::TESTING_CONTAINER) != layout::Part::SideBar || self.unpinned_containers(layout::Part::SideBar).iter().any(|id| id == "workbench.view.testing") {
-            return None;
-        }
-        let active = self.side_bar_view == SideBarView::Testing && self.side_bar_visible();
-        let icon = if active { self.active_view_icon("beaker") } else { self.inactive_view_icon("beaker", self.activity_item_foreground("activity", "workbench.view.testing", window, cx)) };
-        let command = "workbench.view.testing";
-        Some(self.activity_composite_item(self.action_bar_item("activity", command, icon.id(command), cx), "activity", command, self.testing_view.activity_title, self.container_drag_icon("beaker"), active, cx).debug_selector(move || command.to_owned()).cursor_pointer().child(self.composite_hover(self.testing_view.activity_title, command, hover)).on_click(cx.listener(move |workbench, event: &ClickEvent, window, cx| workbench.activity_item_clicked(active, command, event, window, cx))))
-    }
-
     /// The checked view: a 32px rounded indicator behind the icon (activityaction.css); High Contrast
     /// hides it and outlines the item in contrastActiveBorder instead (menuActivityBar.css `.hc-black, .hc-light`).
     fn active_view_icon(&self, name: &str) -> Div {
@@ -2059,13 +1957,6 @@ impl Workbench {
             let container = self.view_pane_container(view_panes::PaneContainer::Search, "Search", vec![self.search_view_pane(window, cx)], window, cx);
             let merged = self.panes(view_panes::PaneContainer::Search).view.as_ref().is_some_and(|view| view.ids().len() == 1);
             return container.when(!merged, |container| container.child(div().h(px(5.)).flex_none()));
-        }
-        if self.side_bar_view == SideBarView::Debug {
-            return self.debug_side_bar(window, cx);
-        }
-        if self.side_bar_view == SideBarView::Testing {
-            let testing = vec![self.testing_view_pane(window, cx), self.test_coverage_view_pane(cx)];
-            return self.view_pane_container(view_panes::PaneContainer::Contributed(view_locations::TESTING_CONTAINER), "Testing", testing, window, cx).child(div().h(px(5.)).flex_none());
         }
         self.explorer_view_container(window, cx)
             // The pane view is laid out 5px shorter than the side bar content.
@@ -2204,11 +2095,6 @@ impl Workbench {
             let decoration = self.file_decoration(&path, is_dir);
             let decoration_color = self.decoration_color(decoration.as_ref(), self.setting("explorer.decorations.colors") != Value::Bool(false));
             let badge = self.decoration_badge(decoration.as_ref(), foreground).filter(|_| self.setting("explorer.decorations.badges") != Value::Bool(false));
-            // The decoration color is the label's, not the bars' beside it.
-            let bars_color = selection_foreground.filter(|_| is_selected).unwrap_or(foreground);
-            let coverage_bars = self.explorer_coverage_bars(&path).map(|bars| bars.text_color(bars_color));
-            // testing.css `.explorer-item-with-test-coverage .monaco-icon-label::after`: 12px between the badge and the bars.
-            let badge = badge.map(|badge| if coverage_bars.is_some() { badge.mr(px(12.)) } else { badge });
             let has_nests = row.has_nests;
             let (twistie_path, row_expanded) = (path.clone(), row.expanded);
             let twistie_element = |chevron| {
@@ -2261,7 +2147,6 @@ impl Workbench {
                         .child(label.ml(px(label_margin)))
                 })
                 .children(badge)
-                .children(coverage_bars)
                 .when_some(decoration_color, |row, color| row.text_color(color))
                 // explorerviewlet.css: .explorer-item.cut is at half opacity. Its 0.3 for the other rows while a name is
                 // edited needs `.explorer-folders-view` twice in the ancestry, which the reference DOM never has.
@@ -2420,7 +2305,7 @@ impl Workbench {
             // label and actions (part.css), so nothing in the title moves when a theme defines it.
             .when_some(self.theme.color("sideBarTitle.border"), |title, border| title.child(div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(border)))
             // part.css `.title-label h2`: ellipsis where `.title-actions` (8px padding-left) takes the room.
-            .child(div().debug_selector(|| "side-bar-title-label".into()).self_start().min_w_0().when(has_start_debug, |label| label.flex_grow(1.).flex_basis(px(0.))).truncate().pl(px(8.)).line_height(px(32.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(self.foreground_or("sideBarTitle.foreground")).child(name))
+            .child(div().debug_selector(|| "side-bar-title-label".into()).self_start().min_w_0().truncate().pl(px(8.)).line_height(px(32.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(self.foreground_or("sideBarTitle.foreground")).child(name))
     }
 
     /// modernUI fontRamp.css: view, part and panel tab headers capitalize their words, all caps with
@@ -2443,7 +2328,6 @@ impl Workbench {
 
     fn status_bar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let (foreground, background) = match self.folder {
-            _ if self.statusbar_in_debug_mode() => (self.color("statusBar.debuggingForeground"), self.color("statusBar.debuggingBackground")),
             Some(_) => (self.color("statusBar.foreground"), self.color("statusBar.background")),
             None => (self.color("statusBar.noFolderForeground"), self.color("statusBar.noFolderBackground")),
         };

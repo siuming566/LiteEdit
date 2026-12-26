@@ -117,19 +117,15 @@ impl Workbench {
     /// `computeTitle`: "Manage" with the update badge's description, or "Manage {0} (Profile)" in a profile that is
     /// not the default one.
     pub(super) fn manage_activity_title(&self) -> String {
-        match (self.user_data_profiles.state.as_ref().map(|state| &state.current).filter(|current| !current.is_default), self.update_badge()) {
-            (Some(current), _) => crate::nls::localize_args("vs/workbench/browser/parts/globalCompositeBar#manage profile", "Manage {0} (Profile)", &[&current.name]),
-            (None, Some((_, description))) => format!("{} - {description}", crate::nls::localize_key(Some("vs/workbench/browser/parts/globalCompositeBar#manage"), "Manage")),
-            (None, None) => crate::nls::localize_key(Some("vs/workbench/browser/parts/globalCompositeBar#manage"), "Manage").into_owned(),
+        match self.user_data_profiles.state.as_ref().map(|state| &state.current).filter(|current| !current.is_default) {
+            Some(current) => crate::nls::localize_args("vs/workbench/browser/parts/globalCompositeBar#manage profile", "Manage {0} (Profile)", &[&current.name]),
+            None => crate::nls::localize_key(Some("vs/workbench/browser/parts/globalCompositeBar#manage"), "Manage").into_owned(),
         }
     }
 
-    /// The global activity's badge (the update's), else the profile badge.
+    /// The global activity's badge (the profile badge).
     pub(super) fn manage_activity_badge(&self) -> Option<gpui::Div> {
-        match self.update_badge() {
-            Some((badge, _)) => super::activity::visible_badge(&[badge]).map(|content| self.activity_badge(content, false)),
-            None => self.profile_badge(),
-        }
+        self.profile_badge()
     }
 
     /// `updateProfileBadge`: the first two letters of a profile that is not the default one and has no icon of its

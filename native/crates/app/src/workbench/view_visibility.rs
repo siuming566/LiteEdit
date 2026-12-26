@@ -36,9 +36,8 @@ pub(super) fn container_storage_id(container: &str) -> String {
         super::extensions_view::VIEWLET_ID => format!("{}.state", super::extensions_view::VIEWLET_ID),
         generated if super::view_locations::is_generated_container(generated) => format!("{generated}.state"),
         // The panel containers' `storageId`s (markers.contribution.ts, output.contribution.ts, ...).
-        super::problems_view::MARKERS_CONTAINER_ID | super::output_view::OUTPUT_VIEW_ID | super::debug_console::DEBUG_PANEL_ID | super::refactor_preview::REFACTOR_PREVIEW_ID => container.into(),
+        super::problems_view::MARKERS_CONTAINER_ID | super::output_view::OUTPUT_VIEW_ID | super::refactor_preview::REFACTOR_PREVIEW_ID => container.into(),
         super::comments_view::COMMENTS_VIEW_ID => "Comments".into(),
-        super::testing_view::TEST_RESULTS_VIEW_ID => format!("{}.state", super::testing_view::TEST_RESULTS_VIEW_ID),
         other => format!("workbench.view.extension.{other}.state"),
     }
 }
@@ -79,9 +78,7 @@ impl Workbench {
             "explorer" => super::view_locations::EXPLORER_CONTAINER,
             "scm" => super::view_locations::SCM_CONTAINER,
             "search" => super::view_locations::SEARCH_CONTAINER,
-            "debug" => super::debug_view::DEBUG_CONTAINER,
-            "test" => super::view_locations::TESTING_CONTAINER,
-            other => self.tree_views.containers.iter().find(|contributed| contributed.key == other).map_or(other, |contributed| contributed.id),
+                other => self.tree_views.containers.iter().find(|contributed| contributed.key == other).map_or(other, |contributed| contributed.id),
         }
     }
 
@@ -136,15 +133,7 @@ impl Workbench {
 
     /// The Views submenu's items, their `<view id>.toggleVisibility` commands registered by `views_submenu`.
     fn view_toggles(&self, container: &str) -> Vec<MenuAction> {
-        let mut actions = Vec::new();
-        // debugViewlet.ts: Debug Console in group `3_toggleRepl`, before the view toggles, which have no group and sort last.
-        if self.container_id(container) == super::debug_view::DEBUG_CONTAINER {
-            let checked = self.panel_view_visible(super::debug_console::DEBUG_PANEL_ID);
-            actions.push(MenuAction::Command { id: "debug.toggleReplIgnoreFocus".into(), title: "Debug Console".into(), enabled: true, checked, alt: None });
-            actions.push(MenuAction::Separator);
-        }
-        actions.extend(self.view_visibility_toggles(container));
-        actions
+        self.view_visibility_toggles(container)
     }
 
     /// `registerViewsVisibilityActionsForContainer`: the container's `<view id>.toggleVisibility` items in

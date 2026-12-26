@@ -557,7 +557,6 @@ impl Workbench {
         // minimap.ts `_renderDecorationsHighlights` for `MinimapPosition.Gutter` (the quick diff's and coverage's): 2px
         // at x 2, in start line order.
         let mut gutter_lines = self.quick_diff_minimap_lines(editor);
-        gutter_lines.extend(self.coverage_minimap_lines(&editor.document().uri(), editor.document().lines.len(), cx));
         gutter_lines.sort_by_key(|(start, ..)| *start);
         for (start, end, color) in gutter_lines {
             let (mut first, mut last) = (view(start, 0).0, view(end, 0).0);

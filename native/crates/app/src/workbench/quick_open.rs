@@ -84,12 +84,8 @@ impl Workbench {
         self.restore_editor_part_state();
         // explorerView.ts: the view shown at startup runs `selectActiveFile(true)` for the restored editor.
         self.reveal_active_file();
-        self.restore_debug_state();
         self.restore_problems_state();
-        self.restore_debug_console_state();
         self.restore_outline_state();
-        self.restore_testing_filter();
-        self.restore_test_exclusions();
     }
 
     /// `handleActiveEditorChangeInHistory`. Upstream saves on shutdown only; the port saves on each change, as its

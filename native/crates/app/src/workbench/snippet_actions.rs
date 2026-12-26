@@ -165,10 +165,7 @@ impl Workbench {
     }
 
     /// The `fsPath` of an input's model: the URI the source control registered, or repl.ts's `debug:replinput`.
-    fn snippet_input_path(&self, id: InputId) -> Option<PathBuf> {
-        if id == InputId::DebugConsole {
-            return Some(PathBuf::from("replinput"));
-        }
+    fn snippet_input_path(&self, _id: InputId) -> Option<PathBuf> {
         let document = self.shown_scm_input_model()?.document();
         let path = crate::editor::split_query(&document.scheme, &document.path).0;
         Some(PathBuf::from(crate::uri::fs_path(&document.scheme, "", &path.to_string_lossy())))
@@ -566,7 +563,6 @@ fn capped(snippets: &[Snippet], overflow: Value, action: impl Fn(&Snippet) -> Va
 pub(super) fn snippet_input(id: InputId) -> Option<(InputId, &'static str)> {
     match id {
         InputId::ScmInput => Some((id, "scminput")),
-        InputId::DebugConsole => Some((id, crate::languages::PLAINTEXT)),
         _ => None,
     }
 }

@@ -275,8 +275,7 @@ impl Workbench {
             self.scm_explorer_changed(cx);
         }
         if affects(change, "notebook.variablesView") {
-            self.init_notebook_variables_view(None, cx);
-        }
+            }
         if affects(change, "notebook.undoRedoPerCell") {
             self.update_cell_undo_redo_comparison_key();
         }

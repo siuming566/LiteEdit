@@ -11,7 +11,6 @@ use anyhow::Context as _;
 use gpui::Context;
 
 use super::Workbench;
-use super::unattended_restart::EVENTUALLY;
 use super::view_locations::EXPLORER_CONTAINER;
 use crate::argv::ParsedArgs;
 use crate::editor::is_panel_group;
@@ -27,7 +26,7 @@ impl Workbench {
             return;
         }
         cx.spawn(async move |workbench, cx| {
-            cx.background_executor().timer(EVENTUALLY).await;
+            cx.background_executor().timer(Duration::from_millis(2500)).await;
             let Ok(nonstandard) = workbench.update(cx, |workbench, cx| loaded_again.map(String::from).or_else(|| workbench.nonstandard_startup(cx))) else { return };
             cx.background_executor().timer(SETTLE).await;
             // A window that loaded again meanwhile reports its own start.
@@ -71,7 +70,7 @@ fn write_timings(args: &ParsedArgs, nonstandard: Option<String>) -> anyhow::Resu
         let elapsed = elapsed(crate::perf::between).context("the start has no time")?;
         let start = nonstandard.map_or_else(|| "standard_start".into(), |reason| format!("NO_standard_start : {reason}"));
         let commit = crate::product::get("commit").as_str().and_then(|commit| commit.get(..10)).unwrap_or("0000000000");
-        append(Path::new(file), &format!("{elapsed}\t{}\t{commit}\t{}\t{start}\n", crate::product::name_short(), crate::debug::generate_uuid()))?;
+        append(Path::new(file), &format!("{elapsed}\t{}\t{commit}\t{}\t{start}\n", crate::product::name_short(), crate::liteedit::generate_uuid()))?;
     }
     let markers = args.strings("prof-duration-markers");
     if !markers.is_empty() {

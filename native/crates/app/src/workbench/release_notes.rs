@@ -138,17 +138,8 @@ fn release_api_url(releases_url: &str, version: &str) -> String {
 
 /// `loadReleaseNotes`: the release's body, which must start with `# ` as upstream's notes do, else under the
 /// release's name as that heading.
-fn fetch_release_notes(releases_url: &str, version: &str) -> anyhow::Result<String> {
-    let (status, body) = crate::update::fetch_feed(&release_api_url(releases_url, version))?;
-    ensure!(status == 200, "Failed to fetch release notes");
-    let release: Value = serde_json::from_slice(&body)?;
-    let notes = release["body"].as_str().unwrap_or_default();
-    ensure!(!notes.trim().is_empty(), "Invalid release notes");
-    if notes.strip_prefix('#').is_some_and(|rest| rest.starts_with(char::is_whitespace)) {
-        return Ok(notes.to_owned());
-    }
-    let name = release["name"].as_str().filter(|name| !name.is_empty()).map_or_else(|| format!("v{version}"), str::to_owned);
-    Ok(format!("# {name}\n\n{notes}"))
+fn fetch_release_notes(_releases_url: &str, _version: &str) -> anyhow::Result<String> {
+    anyhow::bail!("Updates and release notes fetching are disabled")
 }
 
 /// releaseNotesEditor.ts `releaseNotesInputName`.

@@ -53,7 +53,7 @@ impl Workbench {
         match kind {
             PeekKind::References => self.references_peek_layout(),
             PeekKind::Hierarchy => self.hierarchy_peek_layout(),
-            PeekKind::Testing => self.testing_peek.as_ref().map(|peek| &peek.layout),
+            PeekKind::Testing => None,
         }
     }
 
@@ -61,7 +61,7 @@ impl Workbench {
         match kind {
             PeekKind::References => self.references_peek_layout_mut(),
             PeekKind::Hierarchy => self.hierarchy_peek_layout_mut(),
-            PeekKind::Testing => self.testing_peek.as_mut().map(|peek| &mut peek.layout),
+            PeekKind::Testing => None,
         }
     }
 

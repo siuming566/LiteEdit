@@ -455,24 +455,12 @@ impl Workbench {
             self.show_search_editor_history_value(field, previous, window, cx);
             return Outcome::done();
         }
-        if id == InputId::DebugConsole {
-            self.walk_repl_history(previous, cx);
-            return Outcome::done();
-        }
         if id == InputId::ProblemsFilter {
             self.show_problems_filter_history_value(previous, window, cx);
             return Outcome::done();
         }
         if id == InputId::CommentsFilter {
             self.show_comments_filter_history_value(previous, window, cx);
-            return Outcome::done();
-        }
-        if id == InputId::TestingFilter {
-            self.show_testing_filter_history_value(previous, window, cx);
-            return Outcome::done();
-        }
-        if id == InputId::DebugConsoleFilter {
-            self.show_debug_console_filter_history_value(previous, window, cx);
             return Outcome::done();
         }
         if !matches!(id, InputId::Find | InputId::Replace) {

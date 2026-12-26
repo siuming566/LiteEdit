@@ -31,8 +31,7 @@ impl Workbench {
         let explorer = self.explorer.focus.is_focused(window) && self.folder.is_some();
         let table = self.keybindings_editor.table_focus.is_focused(window);
         let action_widget = self.action_widget_focused(window);
-        let debug_hover = self.focused_debug_hover_tree(window).is_some();
-        if !explorer && !table && !action_widget && !debug_hover {
+        if !explorer && !table && !action_widget {
             return false;
         }
         let modifiers = &keystroke.modifiers;
@@ -60,10 +59,6 @@ impl Workbench {
         }));
         if action_widget {
             self.action_widget_type_navigation(&word, idle, cx);
-            return true;
-        }
-        if debug_hover {
-            self.debug_hover_type_navigation(&word, idle, cx);
             return true;
         }
         if table {
