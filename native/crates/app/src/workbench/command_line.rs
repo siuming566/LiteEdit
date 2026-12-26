@@ -212,8 +212,25 @@ impl Workbench {
             let args = json!({ "base": file_uri(base), "input1": input(input1), "input2": input(input2), "output": file_uri(result) });
             outcomes.push(self.execute_command("_open.mergeEditor", vec![args], window, cx));
         } else if let [original, modified] = &files.diff[..] {
-            let args = vec![file_uri(original), file_uri(modified), Value::Null, json!([null, { "pinned": true }])];
-            outcomes.push(self.execute_command("_workbench.diff", args, window, cx));
+            // CLI paths are local. Install both models before the window's first frame
+            // instead of waiting for an asynchronous extension content provider.
+            let side = |path: &Path| crate::diff_editor::Side { scheme: "file".into(), path: path.to_owned() };
+            let result = [original, modified].into_iter().try_for_each(|path| {
+                if self.editors.model("file", path).is_none() {
+                    self.try_open_document(&file_uri(path), &Value::Null, &Value::Null, false, cx)?;
+                }
+                Ok::<(), Value>(())
+            });
+            match result {
+                Ok(()) => {
+                    self.show_diff_editor(side(original), side(modified), None, None, &json!({ "pinned": true }), window, cx);
+                    outcomes.push(Outcome::done());
+                }
+                Err(error) => {
+                    self.notify_warning(error["message"].as_str().unwrap_or("Unable to open comparison").to_owned());
+                    outcomes.push(Outcome::Ready(Err(error)));
+                }
+            }
         }
         for file in &files.open {
             // editor.ts `pathsToEditors`: a file that does not exist opens untitled, saved to its path (`forceUntitled`).

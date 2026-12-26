@@ -404,7 +404,7 @@ pub(crate) fn start_open_window(args: Vec<String>, cwd: PathBuf, from_dock: bool
         (_, _, Some(value)) if value == "on" || value == "off" => value == "on",
         _ => !parsed.flag("wait"),
     };
-    let files_in_new_window = match (new_window, reuse_window, setting("window.openFilesInNewWindow", cx)) {
+    let files_in_new_window = match (new_window || !files.diff.is_empty(), reuse_window, setting("window.openFilesInNewWindow", cx)) {
         (_, true, _) => false,
         (true, _, _) => true,
         (_, _, Some(value)) if value == "on" || value == "off" => value == "on",
@@ -430,6 +430,7 @@ pub(crate) fn start_open_window(args: Vec<String>, cwd: PathBuf, from_dock: bool
     match window_on_file.or(last_active).filter(|_| !files_in_new_window) {
         Some(handle) => drop(handle.update(cx, |workbench, window, cx| {
             workbench.open_command_line_files(files, None, window, cx);
+            window.refresh();
             window.activate_window();
         })),
         None => open_command_line_window(None, files, profile, cx),
