@@ -999,7 +999,9 @@ fn parse_default_table(os: Os) -> (Vec<Item>, Vec<Weighted>) {
 }
 
 pub fn default_keybindings(extensions: &[ScannedExtension]) -> Vec<Item> {
-    default_keybindings_in(OS, extensions)
+    let mut bindings = default_keybindings_in(OS, extensions);
+    bindings.retain(|binding| crate::liteedit::enabled(&binding.command));
+    bindings
 }
 
 /// `KeybindingsRegistry.getDefaultKeybindings()` plus the extensions' `contributes.keybindings` on `os`, sorted as

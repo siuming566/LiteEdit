@@ -229,7 +229,6 @@ fn main() -> anyhow::Result<()> {
     }
     let user_data = prepare_user_data(argv::user_data_dir(&args[1..]).as_deref())?;
     workbench::command_line::USER_DATA.set(user_data.clone()).expect("set once");
-    zed_extensions::set_cache_directory(user_data.join("CachedData/zed-extensions"));
     treesitter::set_module_cache_directory(user_data.join("CachedData/tree-sitter"));
     log_panics_to(exthost::session::window_logs_path(&user_data).parent().expect("a session folder").join("main.log"));
     if args.iter().any(|arg| arg == "--version" || arg == "-v") {
