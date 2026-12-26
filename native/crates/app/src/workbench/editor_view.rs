@@ -22,13 +22,10 @@ pub(super) mod diff_sash;
 pub(super) mod drag_and_drop;
 pub(super) mod font_info;
 pub(super) mod injected_text_view;
-pub(super) mod merge_editor_view;
 pub(super) mod multi_diff_editor_view;
 mod css_color;
 pub(super) mod cursor_blink;
 pub(super) mod cursor_glide;
-pub(super) mod quick_diff;
-pub(super) mod quick_diff_widget;
 pub(super) mod sticky_scroll_view;
 #[cfg(test)]
 mod fit_tabs;
@@ -161,12 +158,11 @@ impl Workbench {
         if editor.document().open_error.is_some() {
             return part.child(self.editor_placeholder(cx));
         }
-        match (self.editors.active_merge(), secondary) {
-            (Some(merge), _) => part.child(self.merge_editor_body(merge, window, cx)),
-            (None, Some(secondary)) => part.child(self.side_by_side_body(secondary, editor, window, cx)),
+        match secondary {
+            Some(secondary) => part.child(self.side_by_side_body(secondary, editor, window, cx)),
             // The comment editor in it has the focus: it drew before the part, unfocused.
-            (None, None) if self.editors.active().is_some_and(|active| !std::ptr::eq(active, editor)) => part.children(self.unicode_banner(editor, cx)).children(self.code_editor_area(editor, window, cx)),
-            (None, None) => part.children(self.unicode_banner(editor, cx)).child(self.text_area(editor, window, cx).opacity(self.unfocused_editor_opacity(window))),
+            None if self.editors.active().is_some_and(|active| !std::ptr::eq(active, editor)) => part.children(self.unicode_banner(editor, cx)).children(self.code_editor_area(editor, window, cx)),
+            None => part.children(self.unicode_banner(editor, cx)).child(self.text_area(editor, window, cx).opacity(self.unfocused_editor_opacity(window))),
         }
     }
 
@@ -455,7 +451,6 @@ impl Workbench {
         }
         let context: &KeyContext = &context;
         items.extend(self.multi_diff_title_actions(context, cx));
-        items.extend(self.merge_title_actions(cx));
         // Keyed by their place: actionbar.ts keeps the focused item's index when the actions change.
         let mut actions: Vec<_> = items.into_iter().enumerate().map(|(key, (order, action))| (order, self.title_action(bar, &key.to_string(), action, cx))).collect();
         let pane = self.editors.pane_editor();
@@ -644,14 +639,10 @@ impl Workbench {
                 Some(path) => format!("{} \u{2022} {path}", self.editor_name(editor)),
                 None => self.editor_name(editor),
             },
-            // `MergeEditorInput` keeps `getTitle` of its result.
-            (None, _) => match self.editors.merges.get(&editor.model_id) {
-                Some(merge) => crate::quick_input::path_label(&merge.result.path, None),
-                // fileEditorInput.ts `getTitle`: a preferred name goes before the path.
-                None => match editor.text_model().preferred_name.clone() {
-                    Some(name) => format!("{name} ({})", crate::quick_input::path_label(&editor.document().path, None)),
-                    None => crate::quick_input::path_label(&editor.document().path, None),
-                },
+            // fileEditorInput.ts `getTitle`: a preferred name goes before the path.
+            (None, _) => match editor.text_model().preferred_name.clone() {
+                Some(name) => format!("{name} ({})", crate::quick_input::path_label(&editor.document().path, None)),
+                None => crate::quick_input::path_label(&editor.document().path, None),
             },
         };
         let content = if editor.preview { super::hover::HoverContent::Preview(title) } else { super::hover::HoverContent::Text(title) };
@@ -719,12 +710,8 @@ impl Workbench {
         let foreground = if active && readonly { self.foreground_or("tab.activeForeground") } else { action_foreground };
         // textFileService.ts decorations: a deleted file's label is struck through in `list.errorForeground`.
         let orphaned = editor.document().scheme == "file" && self.text_files.orphaned.contains(&editor.document().path);
-        // multiEditorTabsControl.ts: the label takes the decorations of the input's resource per `workbench.editor.decorations`;
-        // a merge editor's resource is its result.
-        let (scheme, path) = match self.editors.merges.get(&editor.model_id) {
-            Some(merge) => (&merge.result.scheme, &merge.result.path),
-            None => (&editor.document().scheme, &editor.document().path),
-        };
+        // multiEditorTabsControl.ts: the label takes the decorations of the input's resource per `workbench.editor.decorations`.
+        let (scheme, path) = (&editor.document().scheme, &editor.document().path);
         let decoration = (scheme == "file").then(|| self.file_decoration(path, false)).flatten();
         let decoration_color = self.decoration_color(decoration.as_ref(), self.setting("workbench.editor.decorations.colors") != json!(false));
         // multiEditorTabsControl.ts: no badges in compact sticky tabs, for lack of room.
@@ -1326,15 +1313,8 @@ impl Workbench {
         let editor_font = self.editor_font(editor, window);
         let mut metrics = EditorMetrics::measure_with_min_chars(window, editor_font, editor.document().lines.len(), self.line_numbers(editor), min_chars);
         // diffEditorEditors.ts `_adjustOptionsForSubEditor`: no folding and no minimap in either side.
-        if self.quick_diff_editor_diff(editor).is_some() {
-            // The quick diff peek's embedded diff editor keeps the default `lineDecorationsWidth` (10), not '2ch'.
-            metrics.decorations_width = self.diff_side_decorations_width(editor, DECORATIONS_WIDTH - 16.);
-        } else if self.editors.active_diff().is_some() {
+        if self.editors.active_diff().is_some() {
             metrics.decorations_width = self.diff_side_decorations_width(editor, diff_editor_view::diff_decorations_width(metrics.char_width));
-        } else if self.editors.active_merge().is_some() {
-            // mergeEditor.ts `applyOptions`: glyphMargin false and lineNumbersMinChars 2 in the inputs and the result.
-            metrics = EditorMetrics::measure_with_min_chars(window, editor_font, editor.document().lines.len(), self.line_numbers(editor), 2);
-            metrics.glyph_margin = false;
         }
         metrics
     }
@@ -1406,8 +1386,7 @@ impl Workbench {
         let workbench = cx.entity();
         let laid_out = cx.entity();
         let view_line_count = editor.view_line_count();
-        // quickDiffWidget.ts `_fillBody`: `stickyScroll: { enabled: false }`.
-        let sticky_scroll_lines = if self.quick_diff_editor_diff(editor).is_some() { 0 } else { self.sticky_scroll_lines(editor) };
+        let sticky_scroll_lines = self.sticky_scroll_lines(editor);
         // diffEditorItemTemplate.ts: a multi diff file's editor has no scrollbars or shadow, only the decorations
         // ruler (`handleMouseWheel: false`), the list scrolls it.
         let in_multi_diff = self.editors.multi_diff_side(editor.model_id).is_some();
@@ -1642,9 +1621,7 @@ impl Workbench {
                     ))
                     // editorScrollbar.ts clips the lines at contentWidth: the column right of the minimap stays empty.
                     .child(div().absolute().left_0().right(px(minimap_width - margin_shift)).top_0().bottom_0().overflow_hidden().child(div().absolute().left_0().right_0().top(px(lines_top)).font_weight(metrics.font_weight).children(rows)).children(self.cursor_glide_overlay(editor)))
-                    .children(self.merge_editor_overlays(editor, window, cx))
                     .children(self.marker_navigation_widget(editor, metrics.content_left(), metrics.char_width, cx))
-                    .children(self.quick_diff_widget(editor, metrics, window, cx))
                     .children(self.references_peek_widget(editor, metrics.content_left(), metrics.char_width, window, cx))
                     .children(self.hierarchy_peek_widget(editor, metrics.content_left(), metrics.char_width, window, cx))
                     .child(
@@ -2213,7 +2190,7 @@ impl Workbench {
 
     pub(super) fn editor_lines(&self, editor: &OpenEditor, range: Range<usize>, metrics: EditorMetrics, window: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
         let in_cell = false;
-        let stacked = self.editors.active_diff().is_some() || self.editors.active_multi_diff().is_some() || self.editors.active_merge().is_some();
+        let stacked = self.editors.active_diff().is_some() || self.editors.active_multi_diff().is_some();
         // GPUI keeps the focused handle while another app is active, where the DOM blurs the textarea: the cursors hide
         // and stop blinking, the selection and the current line take their inactive colors (viewCursors.ts
         // `onFocusChanged`, selections.css `.focused`, currentLineHighlight.ts `_focused`).
@@ -2460,7 +2437,6 @@ impl Workbench {
                 let (find_whole_lines, find_matches, find_colors) = self.find_line_decorations(editor, index, char_width, scroll_left);
                 content = content.children(find_whole_lines);
                 content = content.children(self.diff_line_decorations(editor, index, char_width, scroll_left));
-                content = content.children(self.merge_line_decorations(editor, index, char_width, scroll_left));
                 content = content.children(self.text_decoration_boxes(editor, &decorations, index, scroll_left, &layout, char_width));
                 content = content.children(self.search_editor_line_decorations(editor, index, char_width));
                 // anchorSelect.css: `.selection-anchor` is a 2px #007ACC bar in every theme, under the word highlights.
@@ -2786,8 +2762,6 @@ impl Workbench {
                     )
                     .child(self.gutter_mouse(number, index, cx))
                     .child(self.fold_control(index, collapsed, metrics, fold_control_color, fold_controls, cx))
-                    // Over the lane: a comment glyph's press is its own, not one on the content (mouseTarget.ts `.cldr`).
-                    .children(self.quick_diff_glyph(editor, index, metrics, cx))
                     .child(content)
                     .children(show_more)
             })
@@ -2809,8 +2783,7 @@ impl Workbench {
             .flex_none()
             .cursor_text()
             .on_mouse_down(MouseButton::Left, cx.listener(move |workbench, event: &MouseDownEvent, window, cx| {
-                // A quick diff glyph takes its own click (dirtydiffDecorator.ts), as a `.cldr` decoration.
-                if workbench.quick_diffs.hovered_glyph == Some((model_id, index)) || !workbench.row_line_active(model_id, index) {
+                if !workbench.row_line_active(model_id, index) {
                     return;
                 }
                 window.focus(&workbench.editor_focus, cx);
@@ -3187,7 +3160,7 @@ impl Workbench {
     /// `applyOptions` in a merge editor's, walkThroughPart.ts `getEditorOptions` in the playground's editors,
     /// simpleCommentEditor.ts in a comment's, referencesWidget.ts in the peek's, testResultsOutput.ts in a result message's.
     fn minimap_enabled(&self, editor: &OpenEditor) -> bool {
-        self.editors.active_diff().is_none() && self.editors.active_multi_diff().is_none() && self.editors.active_merge().is_none() && editor.peek_preview.is_none() && self.minimap_settings(editor).enabled
+        self.editors.active_diff().is_none() && self.editors.active_multi_diff().is_none() && editor.peek_preview.is_none() && self.minimap_settings(editor).enabled
     }
 
     /// `editorOverviewRuler.background`, else the tokens' default background while the minimap is on the right, so
@@ -3233,15 +3206,11 @@ impl Workbench {
         }
         let [(mut info_lines, info_color), (mut error_lines, error_color)] = self.keybinding_ruler_marks(editor);
         let [(mut marker_info_lines, marker_info), (mut marker_warning_lines, marker_warning), (mut marker_error_lines, marker_error)] = self.marker_ruler_lines(editor);
-        let mut quick_diff = self.quick_diff_ruler_lines(editor);
         let mut decoration_marks = self.text_decoration_ruler_marks(editor);
         for lines in [&mut highlight_lines, &mut read_lines, &mut write_lines, &mut bracket_lines, &mut range_lines, &mut find_lines, &mut current_find_lines, &mut info_lines, &mut error_lines, &mut marker_info_lines, &mut marker_warning_lines, &mut marker_error_lines] {
             for (start, end) in lines.iter_mut() {
                 (*start, *end) = editor.view_lines_of(*start, *end);
             }
-        }
-        for (start, end, ..) in quick_diff.iter_mut() {
-            (*start, *end) = editor.view_lines_of(*start, *end);
         }
         for (start, end, ..) in decoration_marks.iter_mut() {
             (*start, *end) = editor.view_lines_of(*start, *end);
@@ -3327,12 +3296,6 @@ impl Workbench {
                     let y2 = ((line_top(*end) + line_height) * ratio).floor().max(y1 + min_height);
                     paint(window, x, y1, width, y2 - y1, *color);
                 }
-                // quickDiffDecorator.ts: `OverviewRulerLane.Left`, each change its own mark.
-                for (start, end, color) in quick_diff.iter().filter_map(|(start, end, color)| Some((*start, *end, (*color)?))) {
-                    let y1 = (line_top(start) * ratio).floor();
-                    let y2 = ((line_top(end) + line_height) * ratio).floor().max(y1 + min_height);
-                    paint(window, lanes.full_x, y1, lanes.center_x - lanes.full_x, y2 - y1, color);
-                }
                 // Cursors sorted by line; touching marks of one color paint as one.
                 let height = (2. * scale).floor();
                 let half = (height / 2.).floor();
@@ -3385,8 +3348,8 @@ impl Workbench {
             }
         } else if let Some(editor) = self.active_text_editor_control().filter(|editor| !self.shows_webview(editor) && !matches!(editor.document().scheme.as_str(), super::extension_editor::EXTENSION_EDITOR_SCHEME | MULTI_DIFF_EDITOR_SCHEME)) {
             let [selection, indentation, encoding, eol, language] = Self::editor_status_entries(editor, &self.languages);
-            // `toEditorWithEncodingSupport` of a MultiDiffEditorInput or a MergeEditorInput is null: no encoding entry.
-            let encoding = (self.editors.active_multi_diff().is_none() && self.editors.active_merge().is_none()).then_some(encoding);
+            // `toEditorWithEncodingSupport` of a MultiDiffEditorInput is null: no encoding entry.
+            let encoding = self.editors.active_multi_diff().is_none().then_some(encoding);
             items.extend([selection, indentation].into_iter().chain(encoding).chain([eol, language]));
         }
         items.extend(self.media_preview_status_entries());
@@ -3480,10 +3443,6 @@ impl Workbench {
             if let Some(modified) = &diff.modified_editor {
                 return Some(modified);
             }
-        }
-        // mergeEditor.ts `getControl`: the result's editor, also while an input has the focus.
-        if self.editors.active_merge().is_some() {
-            return self.merge_result();
         }
         self.editors.pane_editor()
     }

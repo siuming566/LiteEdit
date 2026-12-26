@@ -1234,7 +1234,6 @@ fn build_workbench_menus(stable: bool) -> Vec<MenuItem> {
         let when = Expr::deserialize("config.workbench.editor.showTabs == 'none' || config.workbench.editor.editorActionsLocation != 'default'");
         items.push(MenuItem { menu, entry, title: "Editor Actions".into(), group: "2_config".into(), order: 3., when });
     }
-    items.extend(crate::workbench::scm_actions::menu_items());
     // actions.ts MenuItemAction reads the localized title, including the toggled and alternate titles.
     // Resolve only the built-in registry, before sorting or adding already-localized extension contributions.
     for item in &mut items {
@@ -1399,7 +1398,7 @@ const API_MENUS: &[(&str, MenuId)] = &[
 
 /// The `icon` of each `contributes.commands` entry with one: a `$(codicon)` name, or the light and dark image paths.
 pub fn command_icons(extensions: &[ScannedExtension]) -> std::collections::HashMap<String, CommandIcon> {
-    let mut icons = crate::workbench::scm_actions::command_icons();
+    let mut icons = std::collections::HashMap::new();
     // toggleWordWrap.ts: the editor title items' `Codicon.wordWrap`.
     icons.insert("editor.action.toggleWordWrap".to_string(), CommandIcon::Codicon("word-wrap".into()));
     // multiDiffEditor/browser/actions.ts `ToggleFileListAction`: `Codicon.listFlat`.

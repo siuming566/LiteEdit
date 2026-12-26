@@ -135,10 +135,7 @@ pub fn visible_contents(contents: &[ViewContent], context: &crate::contextkey::K
 impl Workbench {
     /// The view's `.welcome-view-content`, or `None` when no content shows.
     pub(super) fn view_welcome(&self, view: &str, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let mut context = self.key_context(window);
-        if view == super::view_panes::SCM_HISTORY_VIEW {
-            context.insert("scmHistoryItemCount".into(), serde_json::json!(self.scm_graph.view_models.len()));
-        }
+        let context = self.key_context(window);
         let contents = visible_contents(&view_contents(view, &self.extensions), &context);
         if contents.is_empty() {
             return None;

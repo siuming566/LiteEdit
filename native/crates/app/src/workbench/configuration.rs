@@ -268,12 +268,6 @@ impl Workbench {
         if affects(change, "workbench.editor.enablePreview") {
             self.editors.set_previews_disabled(self.setting("workbench.editor.enablePreview") == false);
         }
-        if affects(change, "scm.repositories.selectionMode") {
-            self.scm_selection_mode_changed();
-        }
-        if affects(change, "scm.repositories.explorer") || affects(change, "scm.repositories.selectionMode") {
-            self.scm_explorer_changed(cx);
-        }
         if affects(change, "window.appIcon") {
             self.sync_app_icon();
         }

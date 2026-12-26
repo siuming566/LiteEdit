@@ -689,9 +689,6 @@ impl Workbench {
         context.insert("editorIsOpen".into(), json!(self.editors.active().is_some()));
         // editorPart.ts: `editorTabsVisible` is `showTabs === 'multiple'`.
         context.insert("editorTabsVisible".into(), json!(self.editor_show_tabs() == "multiple"));
-        // viewDescriptorService.ts `<view id>.active`: the Changes view has no `when`, so it is always active.
-        context.insert("workbench.scm.active".into(), json!(true));
-        context.insert("scm.providerCount".into(), json!(self.scm.model.providers.len()));
         context.insert("dirtyWorkingCopies".into(), json!(self.editors.all_editors().any(|editor| editor.is_dirty())));
         // toggleMultiCursorModifier.ts `MultiCursorModifierContextKeyController`.
         context.insert("multiCursorModifier".into(), json!(if self.global_editor_option(&MULTI_CURSOR_MODIFIER) == "ctrlCmd" { "ctrlCmd" } else { "altKey" }));
@@ -721,8 +718,7 @@ impl Workbench {
             context.insert("breadcrumbsPossible".into(), json!(breadcrumbs_possible));
             context.insert("breadcrumbsVisible".into(), json!(self.breadcrumbs_visible(editor)));
             context.insert("breadcrumbsActive".into(), json!(self.breadcrumbs_active(window)));
-            // The merge result's path is navigable without adding outline work to key dispatch.
-            context.insert("breadcrumbsHasSymbols".into(), json!(breadcrumbs_possible && self.editors.active_merge().is_none() && !self.breadcrumb_symbols(editor).is_empty()));
+            context.insert("breadcrumbsHasSymbols".into(), json!(breadcrumbs_possible && !self.breadcrumb_symbols(editor).is_empty()));
             let pane = match editor.document().scheme.as_str() {
                 // editor.contribution.ts: `TextResourceEditor` shows `UntitledTextEditorInput`.
                 "untitled" => "workbench.editors.textResourceEditor",
@@ -744,7 +740,6 @@ impl Workbench {
                 context.insert("isInDiffRightEditor".into(), json!(widget_focused && !diff.original_focused));
             }
             self.insert_multi_diff_editor_context(&mut context, window);
-            self.insert_merge_editor_context(&mut context, window);
             // The port opens only files, never untitled editors (editorGroupView.ts).
             context.insert("activeEditorCanRevert".into(), json!(true));
             let readonly = self.active_editor_readonly().is_some();
@@ -753,8 +748,6 @@ impl Workbench {
             context.insert("activeEditorCanToggleReadonly".into(), json!(editor.document().scheme != "untitled"));
             context.insert("messageVisible".into(), json!(self.editor_message_visible()));
             context.insert("markersNavigationVisible".into(), json!(self.markers_navigation_visible()));
-            context.insert("dirtyDiffVisible".into(), json!(self.quick_diff_visible()));
-            context.insert("quickDiffDecorationCount".into(), json!(self.quick_diff_decoration_count()));
             self.goto_symbol_context(&mut context);
             self.references_peek_context(window, &mut context);
             self.hierarchy_peek_context(editor, window, &mut context);
@@ -813,7 +806,6 @@ impl Workbench {
         match self.side_bar_view {
             SideBarView::Explorer => self.explorer_context(window, &mut context),
             SideBarView::Search => self.search_context(window, &mut context),
-            SideBarView::Scm => {}
             SideBarView::Extensions => self.extensions_context(true, window, &mut context),
             SideBarView::Contributed(_) | SideBarView::Generated(_) => {}
         }
@@ -825,7 +817,6 @@ impl Workbench {
         if self.breadcrumbs.picker.as_ref().is_some_and(|picker| picker.focus.is_focused(window)) {
             context.insert("listFocus".into(), json!(true));
         }
-        self.scm_key_context(window, &mut context);
         self.input_snippet_context(window, &mut context);
         self.keybindings_editor_context(window, &mut context);
         self.settings_editor_context(window, &mut context);

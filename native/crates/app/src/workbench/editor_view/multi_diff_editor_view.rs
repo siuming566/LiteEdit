@@ -4,7 +4,7 @@
 //! 900px breakpoint, a binary file placeholder where a model does not load. Each file side is a code editor
 //! (`FileDiff::editor`) the list scrolls and places its rows in with view zones and hidden lines; the rows draw the
 //! fills, placeholders and inline deleted lines over them. Opened by `_workbench.openMultiDiffEditor`
-//! (editorCommands.ts) and `_workbench.openScmMultiDiffEditor` (scmMultiDiffSourceResolver.ts).
+//! (editorCommands.ts).
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -28,10 +28,18 @@ use crate::multi_diff_editor::{EMPTY_MODEL, FileDiff, FileListRow, MULTI_DIFF_ED
 use crate::workbench::hover::{HoverContent, HoverOptions};
 use crate::workbench::list_scroll::{ListId, ListScroller};
 use crate::workbench::host_requests::uri_parts;
-use crate::workbench::scm_tree::{TreeRow, tree_rows};
-use crate::workbench::scm_view::{INDENT, TWISTIE};
+use crate::explorer::compare_file_names;
 use crate::file_icons::FolderIcon;
 use crate::search_model::compare_paths;
+
+const INDENT: f32 = 8.;
+const TWISTIE: f32 = 16.;
+
+#[derive(Clone, Debug, PartialEq)]
+enum TreeRow {
+    Folder { path: PathBuf, label: String, depth: usize },
+    Resource { index: usize, depth: usize },
+}
 
 /// multiDiffEditor.ts `MultiDiffEditor.ID`.
 const MULTI_DIFF_EDITOR_ID: &str = "multiDiffEditor";
@@ -86,8 +94,6 @@ impl std::ops::Deref for SideLines<'_> {
         }
     }
 }
-/// scmMultiDiffSourceResolver.ts `ScmMultiDiffSourceResolver.scheme`.
-const SCM_MULTI_DIFF_SOURCE: &str = "scm-multi-diff-source";
 
 /// The `.monaco-sash` between the diffs and the file list: hovered after the hover delay, and while dragged the
 /// pointer's x and the list's width at the press.
@@ -113,7 +119,6 @@ pub(in crate::workbench) struct MultiDiffLayoutLog {
 impl Workbench {
     pub(in crate::workbench) fn register_multi_diff_editor_commands(&mut self) {
         self.commands.register("_workbench.openMultiDiffEditor", |workbench, args, window, cx| workbench.open_multi_diff_editor(args, window, cx));
-        self.commands.register("_workbench.openScmMultiDiffEditor", |workbench, args, window, cx| workbench.open_scm_multi_diff_editor(args, window, cx));
         for (id, collapsed) in [("multiDiffEditor.collapseAll", true), ("multiDiffEditor.expandAll", false)] {
             self.commands.register(id, move |workbench, _, _, cx| {
                 if let Some(input) = workbench.active_multi_diff_mut() {
@@ -271,9 +276,6 @@ impl Workbench {
     /// editorCommands.ts `_workbench.openMultiDiffEditor`: `{ multiDiffSourceUri?, title, resources?, reveal? }`.
     fn open_multi_diff_editor(&mut self, args: Vec<Value>, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
         let options = args.first().cloned().unwrap_or(Value::Null);
-        if options["resources"].is_null() && options["multiDiffSourceUri"]["scheme"] == "scm-history-item" {
-            return self.open_scm_history_item_multi_diff(options, window, cx);
-        }
         let resources: Vec<(Value, Value, Value)> = options["resources"].as_array().into_iter().flatten().map(|resource| (resource["originalUri"].clone(), resource["modifiedUri"].clone(), Value::Null)).collect();
         let reveal = reveal_of(&options);
         let input = match self.multi_diff_input(&options["multiDiffSourceUri"], &options["title"], resources) {
@@ -281,99 +283,6 @@ impl Workbench {
             Err(error) => return Outcome::Ready(Err(error)),
         };
         self.open_multi_diff_resources(input, reveal, window, cx)
-    }
-
-    /// scmMultiDiffSourceResolver.ts `OpenScmGroupAction`: `{ title, repositoryUri, resourceGroupId }`, the group's
-    /// resources sorted by path, with the `scmResourceGroup` and `scmProvider` context keys.
-    fn open_scm_multi_diff_editor(&mut self, args: Vec<Value>, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
-        let options = args.first().cloned().unwrap_or(Value::Null);
-        let repository = match uri_parts(&options["repositoryUri"]) {
-            Ok((_, path)) => path,
-            Err(error) => return Outcome::Ready(Err(error)),
-        };
-        let group_id = options["resourceGroupId"].as_str().unwrap_or_default();
-        let Some((resources, context_keys)) = self.scm_group_resources(&repository, group_id) else { return Outcome::done() };
-        let source = json!({ "scheme": SCM_MULTI_DIFF_SOURCE, "path": format!("{}?{group_id}", repository.display()) });
-        let mut input = match self.multi_diff_input(&source, &options["title"], resources) {
-            Ok(input) => input,
-            Err(error) => return Outcome::Ready(Err(error)),
-        };
-        input.context_keys = context_keys;
-        self.open_multi_diff_resources(input, (Value::Null, None), window, cx)
-    }
-
-    /// `ScmResolvedMultiDiffSource.resources`: the group's resources sorted by path, and its context keys.
-    fn scm_group_resources(&self, repository: &Path, group_id: &str) -> Option<(Vec<(Value, Value, Value)>, Vec<(String, Value)>)> {
-        let provider = self.scm.model.providers.iter().find(|provider| uri_parts(&provider.root_uri).is_ok_and(|(_, root)| root == repository))?;
-        let group = provider.groups.iter().find(|group| group.id == group_id)?;
-        let mut resources: Vec<&crate::scm::Resource> = group.resources.iter().collect();
-        resources.sort_by_key(|resource| uri_parts(&resource.uri).map(|(_, path)| path).unwrap_or_default());
-        let resources = resources
-            .into_iter()
-            .map(|resource| (resource.multi_diff_original.clone().unwrap_or(Value::Null), resource.multi_diff_modified.clone().unwrap_or(Value::Null), resource.uri.clone()))
-            .collect();
-        Some((resources, vec![("scmResourceGroup".to_string(), json!(group.id)), ("scmProvider".to_string(), json!(provider.id))]))
-    }
-
-    /// `ScmResolvedMultiDiffSource` observes its group's `onDidChangeResources`: every open editor of an SCM group
-    /// takes the group's new files once their models load (multiDiffEditorInput.ts keeps the documents of before
-    /// while the new ones resolve).
-    pub(in crate::workbench) fn scm_group_resources_changed(&mut self, cx: &mut Context<Self>) {
-        let mut updates = Vec::new();
-        for (id, input) in &self.editors.multi_diffs {
-            let Some(source) = input.source.as_ref().filter(|source| source.scheme == SCM_MULTI_DIFF_SOURCE) else { continue };
-            let source_path = source.path.to_string_lossy();
-            let Some((repository, group_id)) = source_path.rsplit_once('?') else { continue };
-            let Some((resources, _)) = self.scm_group_resources(Path::new(repository), group_id) else { continue };
-            let Ok(new) = self.multi_diff_input(&Value::Null, &Value::Null, resources) else { continue };
-            let same = new.files.len() == input.files.len() && new.files.iter().zip(&input.files).all(|(new, old)| new.original == old.original && new.modified == old.modified);
-            if !same {
-                updates.push((*id, new.files));
-            }
-        }
-        for (id, files) in updates {
-            let loaded = self.load_multi_diff_models(&files);
-            cx.spawn(async move |workbench, cx| {
-                let resolved = loaded.await;
-                drop(workbench.update(cx, |workbench, cx| {
-                    workbench.open_multi_diff_models(resolved, cx);
-                    let Some(input) = workbench.editors.multi_diffs.get_mut(&id) else { return };
-                    input.set_files(files);
-                    workbench.update_multi_diff_editor(cx);
-                    cx.notify();
-                }));
-            })
-            .detach();
-        }
-    }
-
-    /// scmMultiDiffSourceResolver.ts `ScmHistoryItemResolver`: a `scm-history-item` source's query names the repository
-    /// (`scm<handle>`), the history item and its parent; the item's changes are the files, each opening its modified URI.
-    fn open_scm_history_item_multi_diff(&mut self, options: Value, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
-        let query: Value = options["multiDiffSourceUri"]["query"].as_str().and_then(|query| serde_json::from_str(query).ok()).unwrap_or(Value::Null);
-        let handle = query["repositoryId"].as_str().and_then(|id| id.strip_prefix("scm")).and_then(|handle| handle.parse::<u64>().ok());
-        let (Some(handle), Some(item)) = (handle, query["historyItemId"].as_str()) else { return Outcome::Ready(Err(exthost::main_thread::serialized_error("Invalid scm-history-item source"))) };
-        let call = self.host.call_cancellable("ExtHostSCM", "$provideHistoryItemChanges", vec![json!(handle), json!(item), query["historyItemParentId"].clone()]);
-        let (sender, receiver) = futures::channel::oneshot::channel();
-        cx.spawn_in(window, async move |workbench, cx| {
-            let changes = call.await.ok().and_then(Result::ok).unwrap_or(Value::Null);
-            let changes: Vec<Value> = changes.as_array().cloned().unwrap_or_default();
-            let resources = changes.iter().map(|change| (change["originalUri"].clone(), change["modifiedUri"].clone(), change["modifiedUri"].clone())).collect();
-            let display_id = query["historyItemDisplayId"].as_str().or(query["historyItemId"].as_str()).unwrap_or_default().to_string();
-            let reveal = reveal_of(&options);
-            let result = workbench.update_in(cx, |workbench, window, cx| {
-                let mut input = workbench.multi_diff_input(&options["multiDiffSourceUri"], &options["title"], resources)?;
-                for (file, change) in input.files.iter_mut().zip(&changes) {
-                    let name = change["modifiedUri"]["path"].as_str().and_then(|path| Path::new(path).file_name());
-                    file.go_to_file_title = name.map(|name| format!("{} ({display_id})", name.to_string_lossy()));
-                }
-                drop(workbench.open_multi_diff_resources(input, reveal, window, cx));
-                Ok(Value::Null)
-            });
-            drop(sender.send(result.unwrap_or_else(|_| Err(exthost::main_thread::serialized_error("Canceled")))));
-        })
-        .detach();
-        Outcome::Pending(receiver)
     }
 
     /// The input of a source URI, a title and (original, modified, go to file) URIs, each possibly null.
@@ -2110,4 +2019,59 @@ fn row_key(row: &TreeRow) -> FileListRow {
         TreeRow::Folder { path, .. } => FileListRow::Folder(path.clone()),
         TreeRow::Resource { index, .. } => FileListRow::File(*index),
     }
+}
+
+#[derive(Default)]
+struct Folder {
+    folders: Vec<(String, Folder)>,
+    resources: Vec<usize>,
+}
+
+fn tree_rows(root: &Path, paths: &[PathBuf], compact: bool, collapsed: &dyn Fn(&Path) -> bool) -> Vec<TreeRow> {
+    let mut top = Folder::default();
+    for (index, path) in paths.iter().enumerate() {
+        let relative = path.strip_prefix(root).unwrap_or(path);
+        let mut folder = &mut top;
+        let parts: Vec<String> = relative.parent().into_iter().flat_map(|parent| parent.components()).map(|part| part.as_os_str().to_string_lossy().into_owned()).collect();
+        for part in parts {
+            let position = match folder.folders.iter().position(|(name, _)| *name == part) {
+                Some(position) => position,
+                None => {
+                    folder.folders.push((part, Folder::default()));
+                    folder.folders.len() - 1
+                }
+            };
+            folder = &mut folder.folders[position].1;
+        }
+        folder.resources.push(index);
+    }
+    let mut rows = Vec::new();
+    push_children(&top, PathBuf::new(), 0, paths, compact, collapsed, &mut rows);
+    rows
+}
+
+fn push_children(folder: &Folder, path: PathBuf, depth: usize, paths: &[PathBuf], compact: bool, collapsed: &dyn Fn(&Path) -> bool, rows: &mut Vec<TreeRow>) {
+    let mut folders: Vec<&(String, Folder)> = folder.folders.iter().collect();
+    folders.sort_by(|a, b| compare_file_names(&a.0, &b.0));
+    for (name, child) in folders {
+        let mut label = name.clone();
+        let mut child_path = path.join(name);
+        let mut node = child;
+        while compact && node.resources.is_empty() && node.folders.len() == 1 {
+            let (next_name, next) = &node.folders[0];
+            label = format!("{label}/{next_name}");
+            child_path = child_path.join(next_name);
+            node = next;
+        }
+        rows.push(TreeRow::Folder { path: child_path.clone(), label, depth });
+        if !collapsed(&child_path) {
+            push_children(node, child_path, depth + 1, paths, compact, collapsed, rows);
+        }
+    }
+    let mut files = folder.resources.clone();
+    files.sort_by(|&a, &b| {
+        let name = |index: usize| paths[index].file_name().unwrap_or_default().to_string_lossy().into_owned();
+        compare_file_names(&name(a), &name(b))
+    });
+    rows.extend(files.into_iter().map(|index| TreeRow::Resource { index, depth }));
 }

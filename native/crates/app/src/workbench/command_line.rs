@@ -285,8 +285,6 @@ impl Workbench {
             for editor in self.editors.group_tabs(group).0 {
                 if let Some(diff) = self.editors.diffs.get(&editor.model_id) {
                     shown.extend([(group, diff.original.path.clone()), (group, diff.modified.path.clone())]);
-                } else if let Some(merge) = self.editors.merges.get(&editor.model_id) {
-                    shown.push((group, merge.result.path.clone()));
                 } else if editor.document().scheme == "file" || editor.text_model().associated_file {
                     shown.push((group, editor.document().path.clone()));
                 }

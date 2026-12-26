@@ -349,10 +349,8 @@ impl Workbench {
                 if !workbench.open_moved_view(view, cx) {
                     return workbench.execute_command(container, Vec::new(), window, cx);
                 }
-                match view {
-                    "workbench.view.search" => workbench.focus_search_input(super::search_view::SearchField::Query, true, window, cx),
-                    "workbench.scm" => window.focus(&workbench.scm.input_focus.clone(), cx),
-                    _ => {}
+                if view == "workbench.view.search" {
+                    workbench.focus_search_input(super::search_view::SearchField::Query, true, window, cx);
                 }
                 Outcome::done()
             });
@@ -462,7 +460,6 @@ impl Workbench {
         }
         let (shown_container, panes) = match view.container.as_str() {
             "explorer" => (SideBarView::Explorer, PaneContainer::Explorer),
-            "scm" => (SideBarView::Scm, PaneContainer::Scm),
             key => match self.tree_views.containers.iter().find(|container| container.key == key) {
                 Some(container) => (SideBarView::Contributed(container.id), PaneContainer::Contributed(container.id)),
                 None => return false,

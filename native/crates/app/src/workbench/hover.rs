@@ -521,9 +521,8 @@ impl Workbench {
         if self.hovers.is_sticky() && self.hovers.shown.as_ref().is_some_and(|shown| shown.target.id != target.id) {
             return;
         }
-        if let HoverContent::ScmHistoryItem(index) = target.content {
-            let Some(view_model) = self.scm_graph.view_models.get(index) else { return };
-            target.content = super::scm_graph_view::history_item_hover(&view_model.history_item);
+        if matches!(target.content, HoverContent::ScmHistoryItem(_)) {
+            return;
         }
         self.hovers.pending = None;
         self.hovers.hiding = None;
@@ -716,7 +715,7 @@ impl Workbench {
             HoverContent::LanguageStatus => self.language_status_hover_text(),
             HoverContent::Update => String::new(),
             HoverContent::TreeItem { .. } => crate::nls::localize_key(Some("vs/platform/hover/browser/updatableHoverWidget#iconLabel.loading"), "Loading...").into_owned(),
-            HoverContent::ScmHistoryItem(index) => self.scm_graph.view_models.get(*index).map(|view_model| self.hover_text(&super::scm_graph_view::history_item_hover(&view_model.history_item), window)).unwrap_or_default(),
+            HoverContent::ScmHistoryItem(_) => String::new(),
         }
     }
 

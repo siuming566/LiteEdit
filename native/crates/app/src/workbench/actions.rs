@@ -498,7 +498,7 @@ impl Workbench {
     /// editorGroupView.ts `isOpenedInOtherGroup`: another group has a tab of the same document, a diff or merge
     /// editor only matching itself.
     fn tab_is_opened_in_other_group(&self, index: usize) -> bool {
-        let compound = |editor: &crate::editor::OpenEditor| self.editors.diffs.contains_key(&editor.model_id) || self.editors.merges.contains_key(&editor.model_id);
+        let compound = |editor: &crate::editor::OpenEditor| self.editors.diffs.contains_key(&editor.model_id);
         let editor = &self.editors.editors[index];
         let document = editor.document();
         !compound(editor) && self.editors.other_groups.iter().flat_map(|group| &group.editors).any(|other| !compound(other) && other.document().is(&document.scheme, &document.path))

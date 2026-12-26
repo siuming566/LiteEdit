@@ -37,7 +37,6 @@ pub enum InputId {
     SearchEditor(SearchField),
     OutputFilter,
     ProblemsFilter,
-    ScmInput,
     ExtensionsSearch,
     SettingsSearch,
     SettingsValue,
@@ -51,7 +50,7 @@ pub enum InputId {
     Dialog(usize),
 }
 
-const INPUTS: [InputId; 20] = [
+const INPUTS: [InputId; 19] = [
     InputId::QuickInput,
     InputId::Explorer,
     InputId::ExplorerFind,
@@ -62,7 +61,6 @@ const INPUTS: [InputId; 20] = [
     InputId::KeybindingsWhen,
     InputId::OutputFilter,
     InputId::ProblemsFilter,
-    InputId::ScmInput,
     InputId::ExtensionsSearch,
     InputId::SettingsSearch,
     InputId::SettingsValue,
@@ -334,7 +332,6 @@ impl Workbench {
             InputId::SearchEditor(field) => &self.search_editor_widget.view.input(field).view,
             InputId::OutputFilter => &self.output_view.filter_view,
             InputId::ProblemsFilter => &self.problems.filter_view,
-            InputId::ScmInput => &self.scm.input_view,
             InputId::ExtensionsSearch => &self.extensions_viewlet.search_view,
             InputId::SettingsSearch => &self.settings_editor.search_view,
             InputId::SettingsValue => &self.settings_editor.value_view,
@@ -362,7 +359,6 @@ impl Workbench {
             InputId::SearchEditor(field) => &mut self.search_editor_widget.view.input_mut(field).view,
             InputId::OutputFilter => &mut self.output_view.filter_view,
             InputId::ProblemsFilter => &mut self.problems.filter_view,
-            InputId::ScmInput => &mut self.scm.input_view,
             InputId::ExtensionsSearch => &mut self.extensions_viewlet.search_view,
             InputId::SettingsSearch => &mut self.settings_editor.search_view,
             InputId::SettingsValue => &mut self.settings_editor.value_view,
@@ -396,7 +392,6 @@ impl Workbench {
             InputId::SearchEditor(field) => &self.search_editor_widget.view.input(field).focus,
             InputId::OutputFilter => &self.output_view.filter_focus,
             InputId::ProblemsFilter => &self.problems.filter_focus,
-            InputId::ScmInput => &self.scm.input_focus,
             InputId::ExtensionsSearch => &self.extensions_viewlet.search_focus,
             InputId::SettingsSearch => &self.settings_editor.search_focus,
             InputId::SettingsValue => &self.settings_editor.value_focus,
@@ -424,7 +419,6 @@ impl Workbench {
             InputId::SearchEditor(field) => Some(&self.search_editor_widget.view.input(field).value),
             InputId::OutputFilter => Some(&self.output_view.filter),
             InputId::ProblemsFilter => Some(&self.problems.filter),
-            InputId::ScmInput => Some(&self.scm.input),
             InputId::ExtensionsSearch => Some(&self.extensions_viewlet.search),
             InputId::SettingsSearch => Some(&self.settings_editor.search),
             InputId::SettingsValue => self.settings_editor.value.as_ref().map(|(_, input)| input),
@@ -507,10 +501,6 @@ impl Workbench {
                 self.edit_problems_filter(edit, window, cx);
                 Outcome::done()
             }
-            InputId::ScmInput => {
-                self.edit_scm_input(edit, window, cx);
-                Outcome::done()
-            }
             InputId::ExtensionsSearch => {
                 self.edit_extensions_search(edit, window, cx);
                 Outcome::done()
@@ -560,7 +550,7 @@ impl Workbench {
     /// inputs that are code editors with simpleEditorOptions.ts's `cursorBlinking` keep it under "solid", and in a
     /// screenshot as ref-screenshot's `editor.cursorBlinking: solid` does.
     pub(super) fn input_caret_on(&self, id: InputId, since_moved: Duration) -> bool {
-        let code_editor = matches!(id, InputId::SettingsSearch | InputId::ExtensionsSearch | InputId::ScmInput);
+        let code_editor = matches!(id, InputId::SettingsSearch | InputId::ExtensionsSearch);
         if code_editor && (self.input_carets_hidden || self.global_editor_option(&CURSOR_BLINKING) == "solid") {
             return true;
         }
@@ -608,7 +598,7 @@ impl Workbench {
             "editor.action.clipboardCutAction" => input.insert(None, ""),
             // The find widget's textareas and the SCM input editor keep the line breaks of what is pasted, a
             // single-line input drops them.
-            "editor.action.clipboardPasteAction" if matches!(id, InputId::Find | InputId::Replace | InputId::ScmInput) => input.insert(None, &super::find_widget::textarea_value(&pasted)),
+            "editor.action.clipboardPasteAction" if matches!(id, InputId::Find | InputId::Replace) => input.insert(None, &super::find_widget::textarea_value(&pasted)),
             "editor.action.clipboardPasteAction" => input.insert(None, &pasted.replace(['\r', '\n'], "")),
             _ => {}
         }))
@@ -648,13 +638,6 @@ impl Workbench {
         let modifiers = keystroke.modifiers;
         // findWidget.ts `_onFindInputKeyDown`: Ctrl+Enter no keybinding took inserts a line break.
         if matches!(id, InputId::Find | InputId::Replace) && keystroke.key == "enter" && modifiers == (Modifiers { control: true, ..Modifiers::default() }) {
-            cx.stop_propagation();
-            self.edit_input_box(id, window, cx, |input| input.insert(None, "\n"));
-            return;
-        }
-        // scmInput.ts: the input is a code editor, where Enter and Shift+Enter type a line break; Ctrl/Cmd+Enter
-        // is `scm.acceptInput`.
-        if id == InputId::ScmInput && keystroke.key == "enter" && !modifiers.control && !modifiers.platform && !modifiers.alt && self.input_view(id).marked.is_none() {
             cx.stop_propagation();
             self.edit_input_box(id, window, cx, |input| input.insert(None, "\n"));
             return;
@@ -812,16 +795,8 @@ impl Workbench {
 
     /// The SCM input's `wordWrap` (scmInput.ts `_getEditorLanguageConfiguration`): `editor.wordWrap` only as a `[scminput]`
     /// override sets it, else `on`. No other input wraps.
-    pub(super) fn input_word_wrap(&self, id: InputId) -> WordWrap {
-        if id != InputId::ScmInput {
-            return WordWrap::Off;
-        }
-        match self.setting("[scminput]")["editor.wordWrap"].as_str() {
-            Some("off") => WordWrap::Off,
-            Some("wordWrapColumn") => WordWrap::Column,
-            Some("bounded") => WordWrap::Bounded,
-            _ => WordWrap::On,
-        }
+    pub(super) fn input_word_wrap(&self, _id: InputId) -> WordWrap {
+        WordWrap::Off
     }
 
     /// The number of rows `value` shows in for `id`, reusing the cached shaped rows when `value` and wrap mode match.
@@ -925,10 +900,8 @@ impl Workbench {
         let full_height_caret = id == InputId::SettingsSearch;
         // The distance between the lines of a value that holds several: the SCM input editor's `lineHeight`, else the
         // find widget's textarea's 19px.
-        let multiline_height = px(if id == InputId::ScmInput { self.scm_input_line_height() } else { 19. });
-        // scmInput.ts: the SCM input is a code editor, so its first line, caret and placeholder sit at the 2px top
-        // padding whatever the field's height, and stay there when a line is added.
-        let top_aligned = id == InputId::ScmInput;
+        let multiline_height = px(19.);
+        let top_aligned = false;
         let word_wrap = self.input_word_wrap(id);
         let row_end = view.row_end;
         let layout = view.text.clone();
@@ -948,7 +921,6 @@ impl Workbench {
                 InputId::SearchEditor(field) => ("search-editor-input-text", field as usize).into(),
                 InputId::OutputFilter => "output-filter-text".into(),
                 InputId::ProblemsFilter => "problems-filter-text".into(),
-                InputId::ScmInput => "scm-input-text".into(),
                 InputId::ExtensionsSearch => "extensions-search-text".into(),
                 InputId::SettingsSearch => "settings-search-text".into(),
                 InputId::SettingsValue => "settings-value-text".into(),
@@ -974,7 +946,7 @@ impl Workbench {
             .on_mouse_up_out(MouseButton::Left, cx.listener(move |workbench, _, _, _| workbench.input_view_mut(id).selecting = false))
             .child(
                 canvas(
-                    move |bounds, window, _| (id == InputId::ScmInput).then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal)),
+                    move |bounds, window, _| None::<gpui::Hitbox>,
                     move |bounds, wheel_hitbox, window, cx| {
                         let font: Font = window.text_style().font();
                         let font_size = window.text_style().font_size.to_pixels(window.rem_size());

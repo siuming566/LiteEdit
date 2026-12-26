@@ -16,7 +16,6 @@ use config::service::Settings;
 use files::encoding;
 
 use crate::diff_editor::DiffInput;
-use crate::merge_editor::{Input, MergeInput};
 use crate::multi_diff_editor::MultiDiffInput;
 use crate::languages::Languages;
 use crate::syntax::Tokenization;
@@ -1129,8 +1128,6 @@ pub struct EditorGroup {
     pub diffs: HashMap<u32, DiffInput>,
     /// The multi diff editors among `editors`, by their entry's model id.
     pub multi_diffs: HashMap<u32, MultiDiffInput>,
-    /// The merge editors among `editors`, by their entry's model id: each edits its result model.
-    pub merges: HashMap<u32, crate::merge_editor::MergeInput>,
     /// The side by side editors among `editors` (`SideBySideEditorInput`), by their entry's model id: the entry is
     /// the primary side, the secondary is the one editor of a group of its own, outside the grid and the group list.
     pub side_by_sides: HashMap<u32, u32>,
@@ -1210,9 +1207,6 @@ impl EditorGroup {
         if let Some(diff) = self.diffs.get(&tab.model_id).filter(|diff| diff.modified_editor.is_some()) {
             return if diff.original_focused { diff.original_editor.as_ref() } else { diff.modified_editor.as_ref() };
         }
-        if let Some(input) = self.merges.get(&tab.model_id).and_then(MergeInput::focused_input_editor) {
-            return Some(input);
-        }
         match self.edited_side(tab.model_id) {
             Some(side) => self.model(&side.scheme, &side.path),
             None => Some(tab),
@@ -1223,7 +1217,7 @@ impl EditorGroup {
     /// edits in the code editor.
     fn edited_side(&self, id: u32) -> Option<crate::diff_editor::Side> {
         let stacked = || self.stacked_editors.get(&id).cloned();
-        self.diffs.get(&id).map(|diff| diff.modified.clone()).or_else(|| self.merges.get(&id).map(|merge| merge.result.clone())).or_else(stacked)
+        self.diffs.get(&id).map(|diff| diff.modified.clone()).or_else(stacked)
     }
 
     /// The tab of group `id` that shows, as `group_active` without resolving the model it edits.
@@ -1249,9 +1243,6 @@ impl EditorGroup {
         if self.diffs.get(&id).is_some_and(|diff| diff.modified_editor.is_some()) {
             let diff = self.diffs.get_mut(&id).expect("checked above");
             return if diff.original_focused { diff.original_editor.as_mut() } else { diff.modified_editor.as_mut() };
-        }
-        if self.merges.get(&id).is_some_and(|merge| merge.focused_input_editor().is_some()) {
-            return self.merges.get_mut(&id).and_then(MergeInput::focused_input_editor_mut);
         }
         match self.edited_side(id) {
             Some(modified) => self.model_mut(&modified.scheme, &modified.path),
@@ -1282,42 +1273,14 @@ impl EditorGroup {
 
     /// Moves the focus of the active merge editor to the input whose code editor is `model_id`, or to the result when
     /// it is the result's; false when `model_id` is neither.
-    pub fn focus_merge_side(&mut self, model_id: u32) -> bool {
-        let Some(id) = self.recent.first().copied().filter(|id| self.merges.contains_key(id)) else { return false };
-        let result = self.merges[&id].result.clone();
-        let is_result = self.model(&result.scheme, &result.path).is_some_and(|editor| editor.model_id == model_id);
-        let merge = self.merges.get_mut(&id).expect("checked above");
-        let input = [Input::One, Input::Two].into_iter().find(|input| merge.input_editors[*input as usize].as_ref().is_some_and(|editor| editor.model_id == model_id));
-        if input.is_none() && !is_result {
-            return false;
-        }
-        merge.focused_input = input;
-        true
+    pub fn focus_merge_side(&mut self, _model_id: u32) -> bool {
+        false
     }
 
     /// Moves the focus of the active diff editor to its original (`true`) or modified side editor.
     pub fn focus_diff_side(&mut self, original: bool) {
         let Some(diff) = self.recent.first().and_then(|id| self.diffs.get_mut(id)) else { return };
         diff.original_focused = original && diff.original_editor.is_some();
-    }
-
-    /// The merge editor of the active tab, if it is one.
-    pub fn active_merge(&self) -> Option<&crate::merge_editor::MergeInput> {
-        self.merges.get(self.recent.first()?)
-    }
-
-    pub fn active_merge_mut(&mut self) -> Option<&mut crate::merge_editor::MergeInput> {
-        self.merges.get_mut(self.recent.first()?)
-    }
-
-    /// Opens a merge editor as `open_diff` opens a diff editor.
-    pub fn open_merge(&mut self, entry: TextDocument, input: MergeInput, preview: bool) {
-        let mut input = input;
-        input.input_editors = [self.side_editor(&input.input1.side), self.side_editor(&input.input2.side)];
-        self.next_model_id += 1;
-        self.merges.insert(self.next_model_id, input);
-        let editor = OpenEditor::new(entry, preview, self.next_model_id, self.undo_redo.clone());
-        self.insert(editor, preview);
     }
 
     /// The multi diff editor of the active tab, if it is one.
@@ -1421,15 +1384,13 @@ impl EditorGroup {
     pub fn code_editors(&self) -> impl Iterator<Item = &OpenEditor> {
         let side_editors = self.diffs.values().flat_map(|diff| [&diff.original_editor, &diff.modified_editor]).flatten();
         let file_editors = self.multi_diffs.values().flat_map(MultiDiffInput::editors);
-        let input_editors = self.merges.values().flat_map(|merge| &merge.input_editors).flatten();
-        self.editors.iter().chain(&self.models).chain(side_editors).chain(file_editors).chain(input_editors).chain(self.peek_editors.iter().map(|peek| &peek.editor))
+        self.editors.iter().chain(&self.models).chain(side_editors).chain(file_editors).chain(self.peek_editors.iter().map(|peek| &peek.editor))
     }
 
     pub fn code_editor_mut(&mut self, model_id: u32) -> Option<&mut OpenEditor> {
         let side_editors = self.diffs.values_mut().flat_map(|diff| [diff.original_editor.as_mut(), diff.modified_editor.as_mut()]).flatten();
         let file_editors = self.multi_diffs.values_mut().flat_map(MultiDiffInput::editors_mut);
-        let input_editors = self.merges.values_mut().flat_map(|merge| &mut merge.input_editors).flatten();
-        self.editors.iter_mut().chain(&mut self.models).chain(side_editors).chain(file_editors).chain(input_editors).chain(self.peek_editors.iter_mut().map(|peek| &mut peek.editor)).find(|editor| editor.model_id == model_id)
+        self.editors.iter_mut().chain(&mut self.models).chain(side_editors).chain(file_editors).chain(self.peek_editors.iter_mut().map(|peek| &mut peek.editor)).find(|editor| editor.model_id == model_id)
     }
 
     /// The active multi diff editor's file and side whose code editor is `model_id`.
@@ -1548,7 +1509,7 @@ impl EditorGroup {
     fn keep_or_dispose(&mut self, model: OpenEditor) {
         self.save_view_state(&model);
         // A diff's side editors hold the model too, but the model stays in `models` for `model` to find.
-        let side_editors = self.diffs.values().flat_map(|diff| [&diff.original_editor, &diff.modified_editor]).flatten().chain(self.multi_diffs.values().flat_map(MultiDiffInput::editors)).chain(self.merges.values().flat_map(|merge| &merge.input_editors).flatten()).chain(self.peek_editors.iter().map(|peek| &peek.editor));
+        let side_editors = self.diffs.values().flat_map(|diff| [&diff.original_editor, &diff.modified_editor]).flatten().chain(self.multi_diffs.values().flat_map(MultiDiffInput::editors)).chain(self.peek_editors.iter().map(|peek| &peek.editor));
         let diff_editors = side_editors.filter(|editor| Rc::ptr_eq(&editor.model, &model.model)).count();
         if Rc::strong_count(&model.model) - diff_editors > 1 {
             return;
@@ -1823,9 +1784,8 @@ impl EditorGroup {
         let others = self.other_groups.iter_mut().flat_map(|group| &mut group.editors);
         let diff_editors = self.diffs.values_mut().flat_map(|diff| [diff.original_editor.as_mut(), diff.modified_editor.as_mut()]).flatten();
         let file_editors = self.multi_diffs.values_mut().flat_map(MultiDiffInput::editors_mut);
-        let input_editors = self.merges.values_mut().flat_map(|merge| &mut merge.input_editors).flatten();
         let peek_editors = self.peek_editors.iter_mut().map(|peek| &mut peek.editor);
-        self.editors.iter_mut().chain(&mut self.models).chain(others).chain(diff_editors).chain(file_editors).chain(input_editors).chain(peek_editors)
+        self.editors.iter_mut().chain(&mut self.models).chain(others).chain(diff_editors).chain(file_editors).chain(peek_editors)
     }
 
     /// Shows the model at `index` of `models` in a new editor.
@@ -1886,7 +1846,6 @@ impl EditorGroup {
         let shows = |side: &crate::diff_editor::Side| model.document().is(&side.scheme, &side.path);
         let shown_in_diff = self.diffs.values().any(|diff| shows(&diff.original) || shows(&diff.modified))
             || self.multi_diffs.values().any(|input| input.shows(model))
-            || self.merges.values().any(|merge| [&merge.base, &merge.input1.side, &merge.input2.side, &merge.result].into_iter().any(shows))
             || self.peek_editors.iter().any(|peek| Rc::ptr_eq(&peek.editor.model, &model.model));
         model.is_dirty() || shown_in_diff || model.text_model().host_reference.is_some_and(|opened| now.duration_since(opened) < HOST_REFERENCE_AGE)
     }
@@ -1895,7 +1854,6 @@ impl EditorGroup {
     fn remove_input(&mut self, model_id: &u32) {
         self.diffs.remove(model_id);
         self.multi_diffs.remove(model_id);
-        self.merges.remove(model_id);
         self.remove_side_by_side(*model_id);
         self.stacked_editors.remove(model_id);
     }

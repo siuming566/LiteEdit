@@ -118,11 +118,6 @@ impl Workbench {
         self.language_features = Default::default();
         self.register_builtin_providers();
         self.folding_providers = Default::default();
-        self.scm_extension_host_stopping();
-        self.scm.model = Default::default();
-        self.sync_scm_repository_menus();
-        self.refresh_scm_status_entries();
-        self.update_scm_graph(cx);
         self.dispose_webview_views();
         self.urls.handlers.clear();
         self.urls.openers.clear();

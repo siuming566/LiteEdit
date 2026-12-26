@@ -159,16 +159,12 @@ impl Workbench {
     }
 
     /// The options of an input's model. The debug console's is not kept; repl.ts creates it with the default ones.
-    pub(super) fn snippet_input_indentation(&self, id: InputId) -> crate::editor::Indentation {
-        let model = if id == InputId::ScmInput { self.shown_scm_input_model() } else { None };
-        model.map_or(crate::editor::Indentation { tab_size: 4, indent_size: None, insert_spaces: true }, |model| model.document().indentation)
+    pub(super) fn snippet_input_indentation(&self, _id: InputId) -> crate::editor::Indentation {
+        crate::editor::Indentation { tab_size: 4, indent_size: None, insert_spaces: true }
     }
 
-    /// The `fsPath` of an input's model: the URI the source control registered, or repl.ts's `debug:replinput`.
     fn snippet_input_path(&self, _id: InputId) -> Option<PathBuf> {
-        let document = self.shown_scm_input_model()?.document();
-        let path = crate::editor::split_query(&document.scheme, &document.path).0;
-        Some(PathBuf::from(crate::uri::fs_path(&document.scheme, "", &path.to_string_lossy())))
+        None
     }
 
     /// `getSurroundableSnippets`: the snippets of the language at the cursor that use the selection.
@@ -560,11 +556,8 @@ fn capped(snippets: &[Snippet], overflow: Value, action: impl Fn(&Snippet) -> Va
 
 /// The inputs that are code editors with their own `SnippetController2` upstream, and their model's language:
 /// scmInput.ts's `scminput` model, and repl.ts's input model, created without a language.
-pub(super) fn snippet_input(id: InputId) -> Option<(InputId, &'static str)> {
-    match id {
-        InputId::ScmInput => Some((id, "scminput")),
-        _ => None,
-    }
+pub(super) fn snippet_input(_id: InputId) -> Option<(InputId, &'static str)> {
+    None
 }
 
 fn editor_path(editor: &crate::editor::OpenEditor) -> Option<String> {

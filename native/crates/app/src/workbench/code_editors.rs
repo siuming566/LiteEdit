@@ -42,8 +42,6 @@ enum Instance {
     Text,
     DiffOriginal,
     DiffModified,
-    MergeResult,
-    MergeInput(crate::merge_editor::Input),
     Stacked(u32),
 }
 
@@ -151,8 +149,6 @@ impl Workbench {
                 true => Instance::DiffOriginal,
                 false => Instance::DiffModified,
             }
-        } else if let Some(merge) = self.editors.merges.get(&tab.model_id) {
-            merge.focused_input.map_or(Instance::MergeResult, Instance::MergeInput)
         } else if editor.model_id == tab.model_id {
             Instance::Text
         } else {

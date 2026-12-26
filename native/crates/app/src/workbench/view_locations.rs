@@ -355,7 +355,6 @@ impl Workbench {
         match self.side_bar_view {
             SideBarView::Explorer => Some(EXPLORER_CONTAINER),
             SideBarView::Search => Some(SEARCH_CONTAINER),
-            SideBarView::Scm => Some(SCM_CONTAINER),
             SideBarView::Contributed(id) | SideBarView::Generated(id) => Some(id),
             SideBarView::Extensions => None,
         }
@@ -471,12 +470,6 @@ impl Workbench {
             OUTLINE_VIEW => self.outline_view_pane(window, cx),
             TIMELINE_VIEW => self.timeline_pane(window, cx),
             SEARCH_VIEW => self.search_view_pane(window, cx),
-            SCM_REPOSITORIES_VIEW => self.scm_repositories_pane(window, cx),
-            SCM_CHANGES_VIEW => self.scm_changes_pane(window, cx),
-            SCM_HISTORY_VIEW => {
-                let provider = self.active_scm_provider().expect("Graph shows with a history provider");
-                self.scm_graph_pane(provider, window, cx)
-            }
             _ => match self.panel.views.iter().find(|view| view.view_id == id) {
                 Some(view) => {
                     let (title, render, actions) = (view.title, view.render, view.actions);
@@ -520,12 +513,6 @@ impl Workbench {
         }
         if self.search.focus.is_focused(window) || super::search_view::SEARCH_FIELDS.iter().any(|&field| self.search.input(field).focus.is_focused(window)) {
             return Some(SEARCH_VIEW);
-        }
-        if self.scm.input_focus.is_focused(window) || self.scm.list_focus.is_focused(window) {
-            return Some(SCM_CHANGES_VIEW);
-        }
-        if self.scm.repositories.focus.is_focused(window) {
-            return Some(SCM_REPOSITORIES_VIEW);
         }
         if let Some((id, _)) = self.tree_views.focus.iter().find(|(_, focus)| focus.is_focused(window)) {
             return Some(static_id(id));
@@ -646,8 +633,7 @@ impl Workbench {
             FILE_VIEW => has_folder,
             EMPTY_VIEW => !has_folder,
             OPEN_EDITORS_VIEW | OUTLINE_VIEW | TIMELINE_VIEW => !self.view_hidden(container, view.id),
-            SCM_HISTORY_VIEW => self.active_scm_provider().is_some_and(|provider| provider.has_history_provider),
-            SCM_REPOSITORIES_VIEW => !self.scm.model.providers.is_empty() && !self.view_hidden(container, view.id),
+            SCM_HISTORY_VIEW | SCM_REPOSITORIES_VIEW => false,
             id => match (self.panel.views.iter().find(|panel_view| panel_view.view_id == id), self.tree_views.views.iter().find(|tree_view| tree_view.id == id)) {
                 (Some(panel_view), _) => (panel_view.visible)(self),
                 (None, Some(tree_view)) => tree_view.when.as_ref().is_none_or(|when| when.evaluate(when_context)) && !self.view_hidden(container, id),
@@ -749,7 +735,6 @@ pub(super) fn side_bar_view_of(container: &'static str) -> SideBarView {
     match container {
         EXPLORER_CONTAINER => SideBarView::Explorer,
         SEARCH_CONTAINER => SideBarView::Search,
-        SCM_CONTAINER => SideBarView::Scm,
         super::extensions_view::VIEWLET_ID => SideBarView::Extensions,
         other => match pane_container(other) {
             PaneContainer::Contributed(id) => SideBarView::Contributed(id),

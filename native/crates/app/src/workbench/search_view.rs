@@ -26,7 +26,6 @@ use crate::search_model::{LastSearch, MessageLink, PatternInfo, ReplacePattern, 
 pub enum SideBarView {
     Explorer,
     Search,
-    Scm,
     Extensions,
     /// A container of `viewsContainers.activitybar`, by its `workbench.view.extension.<id>` id.
     Contributed(&'static str),

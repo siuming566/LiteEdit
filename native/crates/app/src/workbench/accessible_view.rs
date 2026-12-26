@@ -137,16 +137,7 @@ impl Workbench {
     pub(super) fn register_accessible_view_actions(&mut self) {
         // accessibleViewActions.ts `AccessibilityHelpAction`: the implementations by priority, the first whose `when` holds.
         self.commands.register("editor.action.accessibilityHelp", |workbench, _, window, cx| {
-            // mergeEditorAccessibilityHelp.ts (priority 125): isMergeEditor is scoped to the editor group.
-            if workbench.editors.active_merge().is_some()
-                && (workbench.editor_focus.contains_focused(window, cx)
-                    || workbench.editor_tab_focus.is_focused(window)
-                    || matches!(workbench.focused_action_bar(window), Some(super::editor_view::EDITOR_ACTIONS | super::editor_view::TAB_ACTIONS))
-                    || (workbench.breadcrumbs.focus.is_focused(window) && workbench.breadcrumbs_focused().is_some()))
-                && let Some(tab) = workbench.editors.active_tab()
-            {
-                workbench.show_accessible_view(Provider::MergeEditor { group: workbench.editors.id, tab: tab.model_id }, true, window, cx);
-            } else if workbench.accessibility.view.shown.as_ref().is_some_and(|shown| !shown.help) {
+            if workbench.accessibility.view.shown.as_ref().is_some_and(|shown| !shown.help) {
                 workbench.show_accessible_view_help(window, cx);
             } else if workbench.content_hover_visible() {
                 let index = workbench.focused_hover_part_index(window);
@@ -510,12 +501,7 @@ impl Workbench {
                 if !window.is_window_active() || !(view.focus.is_focused(window) || view.toolbar_focus.is_focused(window)) {
                     return;
                 }
-                if self.editors.id == group && self.editors.active_merge().is_some()
-                    && self.editors.active_tab().is_some_and(|active| active.model_id == tab)
-                    && let Some(result) = self.active_text_editor_control()
-                {
-                    self.focus_code_editor(result.model_id, window, cx);
-                } else if self.editors.active_tab().is_some() {
+                if self.editors.active_tab().is_some() {
                     self.focus_group(self.editors.id, window, cx);
                 } else {
                     window.blur(cx);

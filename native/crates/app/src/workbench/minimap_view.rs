@@ -556,7 +556,7 @@ impl Workbench {
         let mut fills = decoration_fills(info, layout, self.theme.color("minimap.selectionHighlight"), &selections, &decorations, tab_size, |minimap_line| editor.view_line_text_prefix(sampled_view_line(sampling, minimap_line) - 1, crate::editor::minimap::drawn_chars(info)));
         // minimap.ts `_renderDecorationsHighlights` for `MinimapPosition.Gutter` (the quick diff's and coverage's): 2px
         // at x 2, in start line order.
-        let mut gutter_lines = self.quick_diff_minimap_lines(editor);
+        let mut gutter_lines: Vec<(usize, usize, Rgba)> = Vec::new();
         gutter_lines.sort_by_key(|(start, ..)| *start);
         for (start, end, color) in gutter_lines {
             let (mut first, mut last) = (view(start, 0).0, view(end, 0).0);

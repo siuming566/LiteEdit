@@ -152,8 +152,6 @@ impl Workbench {
         match container {
             // dirtyFilesIndicator.ts.
             "workbench.view.explorer" => badges.push(number(self.dirty_working_copy_count(), &|count| if count == 1 { crate::nls::localize_key(Some("vs/workbench/contrib/files/common/dirtyFilesIndicator#dirtyFile"), "1 unsaved file").into_owned() } else { crate::nls::localize_args("vs/workbench/contrib/files/common/dirtyFilesIndicator#dirtyFiles", "{0} unsaved files", &[&count.to_string()]) })),
-            // scm/browser/activity.ts.
-            "workbench.view.scm" => badges.push(number(self.scm_badge(), &scm_pending_changes)),
             "workbench.view.extensions" => {
                 let (count, description) = self.extensions_badge().unwrap_or_default();
                 badges.push(number(count as u64, &|_| description.clone()));

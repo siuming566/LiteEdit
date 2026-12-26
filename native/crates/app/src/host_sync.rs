@@ -288,9 +288,6 @@ impl HostSync {
                 if let Some(multi_diff) = group.multi_diffs.get(&editor.model_id) {
                     return multi_diff.tab_dto(id, editor, active);
                 }
-                if let Some(merge) = group.merges.get(&editor.model_id) {
-                    return merge.tab_dto(id, editor, active, group.model(&merge.result.scheme, &merge.result.path).unwrap_or(editor).is_dirty());
-                }
                 tab_dto(id, editor, active, self)
             })
             .collect()
@@ -670,7 +667,7 @@ impl HostSync {
 /// code blocks are text models. An extension that took the Welcome page for a document resolved its folder to `/`
 /// (rscode#535).
 fn is_entry(editor: &OpenEditor) -> bool {
-    editor.document().too_large_for_syncing || matches!(editor.document().scheme.as_str(), DIFF_EDITOR_SCHEME | MULTI_DIFF_EDITOR_SCHEME | crate::merge_editor::MERGE_EDITOR_SCHEME | crate::workbench::modal_editor_group::PREFERENCES_EDITOR_SCHEME) || editor.document().open_error.is_some()
+    editor.document().too_large_for_syncing || matches!(editor.document().scheme.as_str(), DIFF_EDITOR_SCHEME | MULTI_DIFF_EDITOR_SCHEME | crate::workbench::modal_editor_group::PREFERENCES_EDITOR_SCHEME) || editor.document().open_error.is_some()
 }
 /// An editor the host has no `TextEditor` for: a model over the sync limit (`is_entry`).
 fn is_not_host_editor(editor: &OpenEditor) -> bool {

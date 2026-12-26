@@ -16,9 +16,12 @@ use regex::Regex;
 use serde_json::{Map, Value, json};
 
 use super::Workbench;
+use super::action_bar::stop_action_mouse_down;
 use super::hover::{HoverContent, HoverOptions};
-use super::scm_view::{INDENT, ROW_HEIGHT, stop_action_mouse_down};
 use super::search_view::SideBarView;
+
+const ROW_HEIGHT: f32 = 22.;
+const INDENT: f32 = 8.;
 use crate::commands::Outcome;
 use crate::contextkey::{Expr, JsRegex};
 use crate::menus::{Entry, MenuAction, MenuId, MenuItem, Toggled, menu_actions};
@@ -727,7 +730,7 @@ impl Workbench {
         }
         let excluded = self.timeline_excluded_sources();
         let local_history = self.setting("workbench.localHistory.enabled") == json!(true);
-        let message = model.message(&excluded, local_history, self.scm.model.providers.len());
+        let message = model.message(&excluded, local_history, 0);
         let menus = self.timeline_menus();
         let has_inline = menus.iter().any(|item| item.menu == MenuId::TimelineItemContext && item.group == "inline");
         let row_context = has_inline.then(|| self.timeline_menu_context(&menus, window));

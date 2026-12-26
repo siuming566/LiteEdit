@@ -115,7 +115,7 @@ impl Workbench {
     pub(in crate::workbench) fn view_when_holds(&self, view: &MovableView, when_context: &ViewWhenContext) -> bool {
         match self.tree_views.views.iter().find(|tree_view| tree_view.id == view.id) {
             Some(tree_view) => tree_view.when.as_ref().is_none_or(|when| when.evaluate(when_context)),
-            None if view.id == SCM_REPOSITORIES_VIEW => !self.scm.model.providers.is_empty(),
+            None if view.id == SCM_REPOSITORIES_VIEW => false,
             None => matches!(view.id, OPEN_EDITORS_VIEW | OUTLINE_VIEW | TIMELINE_VIEW) || self.movable_view_shown(view, when_context),
         }
     }

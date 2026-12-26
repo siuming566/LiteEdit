@@ -326,19 +326,17 @@ impl Workbench {
     pub(super) fn panes(&self, container: PaneContainer) -> &ContainerPanes {
         match container {
             PaneContainer::Explorer => &self.explorer_panes,
-            PaneContainer::Scm => &self.scm_panes,
             other => self.generated_panes.get(other.container_id()).expect("a container is laid out before use"),
         }
     }
 
     pub(super) fn panes_laid_out(&self, container: PaneContainer) -> bool {
-        matches!(container, PaneContainer::Explorer | PaneContainer::Scm) || self.generated_panes.contains_key(container.container_id())
+        matches!(container, PaneContainer::Explorer) || self.generated_panes.contains_key(container.container_id())
     }
 
     pub(super) fn panes_mut(&mut self, container: PaneContainer) -> &mut ContainerPanes {
         match container {
             PaneContainer::Explorer => &mut self.explorer_panes,
-            PaneContainer::Scm => &mut self.scm_panes,
             other => self.generated_panes.entry(other.container_id()).or_default(),
         }
     }
@@ -374,21 +372,6 @@ impl Workbench {
             let own = self.views_in(container).into_iter().filter(|view| view.default_container == container && self.movable_view_shown(view, &when_context)).map(|view| (view.id, false)).collect();
             self.layout_container(PaneContainer::Generated(container), height, own, cx);
         }
-        let mut scm = Vec::new();
-        // scm.contribution.ts: Repositories shows while `scm.providerCount` is not 0.
-        if !self.scm.model.providers.is_empty() && !self.view_hidden("scm", SCM_REPOSITORIES_VIEW) {
-            scm.push((SCM_REPOSITORIES_VIEW, false));
-        }
-        if !self.view_hidden("scm", SCM_CHANGES_VIEW) {
-            scm.push((SCM_CHANGES_VIEW, false));
-        }
-        // scm.contribution.ts: Graph shows while `scm.historyProviderCount` is not 0; the port draws the active repository's.
-        if self.active_scm_provider().is_some_and(|provider| provider.has_history_provider) && !self.view_hidden("scm", SCM_HISTORY_VIEW) {
-            scm.push((SCM_HISTORY_VIEW, false));
-        }
-        scm.extend(self.shown_views_of("scm").into_iter().map(|id| (id, true)));
-        self.layout_container(PaneContainer::Scm, height, scm, cx);
-        self.limit_scm_repositories_pane();
         self.layout_container(PaneContainer::Search, height, vec![(SEARCH_VIEW, false)], cx);
         self.layout_extensions_panes(height, cx);
         // The contributed containers in the side bar now, not those declared for it: one declared for the panel or the
@@ -550,7 +533,7 @@ impl Workbench {
         let views = self.views_in(dragged);
         let when_context = self.view_when_context();
         let active = |view: &super::view_locations::MovableView| match view.id {
-            SCM_REPOSITORIES_VIEW => !self.scm.model.providers.is_empty(),
+            SCM_REPOSITORIES_VIEW => false,
             OPEN_EDITORS_VIEW | OUTLINE_VIEW | TIMELINE_VIEW => true,
             _ => self.movable_view_shown(view, &when_context),
         };
@@ -804,7 +787,7 @@ impl Workbench {
 
     /// The movable view whose pane header has focus (viewPane.ts sets `focusedView` for the whole pane).
     pub(super) fn focused_pane_header(&self, window: &Window) -> Option<&'static str> {
-        let containers = [&self.explorer_panes, &self.scm_panes].into_iter().chain(self.generated_panes.values());
+        let containers = [&self.explorer_panes].into_iter().chain(self.generated_panes.values());
         let focused = containers.flat_map(|panes| panes.focus.iter()).find(|(_, focus)| focus.is_focused(window)).map(|(id, _)| *id);
         focused.filter(|id| self.can_move_view(id))
     }
@@ -894,7 +877,6 @@ impl Workbench {
                 .children(description.filter(|_| expanded).map(|description| {
                     div().ml(px(10.)).text_size(px(12.)).text_color(self.color("panelTitle.inactiveForeground")).overflow_hidden().whitespace_nowrap().child(description)
                 }))
-                .when(id == SCM_HISTORY_VIEW, |header| header.children(self.scm_graph_outdated_badge()))
                 .children(actions.map(|actions| {
                     let bar = div().flex_none().ml_auto().mr(px(4.)).debug_selector(move || format!("pane-actions-{id}")).child(actions);
                     self.action_bar(id, false, bar, cx)

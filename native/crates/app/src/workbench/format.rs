@@ -224,20 +224,8 @@ impl Workbench {
 
     /// `getModifiedRanges`: `None` without a source control original, else the changed lines (deleted lines as the
     /// line before them).
-    fn modified_ranges(&self, key: &ModelKey) -> Option<Option<Vec<(Position, Position)>>> {
-        let editor = self.editors.model(&key.scheme, &key.path)?;
-        let changes = self.quick_diff_line_changes(editor)?;
-        let lines = &editor.document().lines;
-        let ranges = changes
-            .iter()
-            .map(|change| {
-                let end = if change.end == 0 { change.start } else { change.end };
-                let start_line = change.start.clamp(1, lines.len()) - 1;
-                let end_line = end.clamp(1, lines.len()) - 1;
-                (Position::new(start_line, 0), Position::new(end_line, lines[end_line].chars().count()))
-            })
-            .collect();
-        Some(Some(ranges))
+    fn modified_ranges(&self, _key: &ModelKey) -> Option<Option<Vec<(Position, Position)>>> {
+        None
     }
 
     /// `FormatDocumentMultipleAction.run` (Format Document With...): the formatter named by `args.formatter`, else the

@@ -849,9 +849,6 @@ impl Workbench {
     /// A view zone of a diff side's code editor: a diff zone's view, an unchanged region's placeholder, a test
     /// result's Expected or Actual title, else empty whitespace.
     pub(super) fn view_zone_body(&self, editor: &OpenEditor, id: u32, height: f32, content_left: f32, cx: &mut Context<Self>) -> Div {
-        if let Some(deleted) = self.quick_diff_deleted_zone(editor, id, content_left) {
-            return deleted.flex_none();
-        }
         let Some((input, side)) = self.diff_side_of(editor) else {
             return div().flex_none().h(px(height));
         };
@@ -958,8 +955,7 @@ impl Workbench {
             return Vec::new();
         }
         let mut margin: Vec<Div> = self.margin_background(side, metrics.content_left()).into_iter().collect();
-        // quickDiffWidget.ts `_fillBody`: `renderIndicators: false`.
-        if self.diff_render_indicators() && self.quick_diff_editor_diff(editor).is_none() {
+        if self.diff_render_indicators() {
             margin.push(div().absolute().top_0().left(px(metrics.glyph_margin_width() + metrics.line_numbers_width)).child(self.diff_sign(side, metrics)));
         }
         margin
@@ -979,9 +975,6 @@ impl Workbench {
     fn diff_lines_of(&self, editor: &OpenEditor) -> Option<(Option<&LinesDiff>, &[UnchangedRegion], ZoneSide)> {
         if let Some((input, side)) = self.diff_side_of(editor) {
             return Some((input.diff.as_ref().map(|computed| &computed.diff), &input.unchanged, side));
-        }
-        if let Some(diff) = self.quick_diff_editor_diff(editor) {
-            return Some((Some(diff), &[], ZoneSide::Modified));
         }
         let (index, side) = self.editors.multi_diff_side(editor.model_id)?;
         let file = &self.editors.active_multi_diff()?.files[index];
