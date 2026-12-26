@@ -1171,15 +1171,11 @@ impl Workbench {
         workbench.register_diff_gutter_commands();
         workbench.register_unchanged_region_commands();
         workbench.register_scroll_locking_commands();
-        workbench.register_scm_view_mode_commands();
         workbench.register_merge_editor_commands();
         workbench.register_breadcrumbs_commands();
         workbench.register_empty_editor_hint_commands();
         workbench.register_multi_diff_editor_commands();
         workbench.register_timeline_commands();
-        workbench.register_scm_commands();
-        workbench.register_scm_repositories_commands();
-        workbench.register_scm_actions();
         workbench.register_text_file_commands();
         workbench.register_add_tab_commands();
         workbench.register_save_conflict_commands();
@@ -1231,7 +1227,6 @@ impl Workbench {
         workbench.register_side_by_side_commands();
         workbench.register_editor_message_commands();
         workbench.register_content_hover_commands();
-        workbench.register_debug_hover_commands();
         workbench.register_hover_commands();
         workbench.register_builtin_providers();
         workbench.register_suggest();
@@ -1271,25 +1266,14 @@ impl Workbench {
         workbench.register_notifications_commands();
         workbench.register_output_actions();
         workbench.register_logs_actions();
-        workbench.register_terminal_actions();
-        workbench.register_terminal_editor_actions();
-        workbench.register_problems_panel_view();
-        workbench.register_output_panel_view();
-        workbench.register_debug_console_panel_view();
-        workbench.register_test_results_panel_view();
-        workbench.register_terminal_panel_view();
         // mainThreadComments.ts registers the Comments container at order 10, after the others.
-        workbench.register_comments_panel_view();
         workbench.register_refactor_preview();
         workbench.register_perf_view();
         workbench.register_accessibility_actions();
         workbench.start_system_events(cx);
         workbench.user_activity(cx);
-        workbench.register_extension_management_commands();
         workbench.register_trusted_publisher_commands();
         workbench.register_manage_stores_commands();
-        workbench.register_add_gitignore_command();
-        workbench.register_extension_host_commands();
         workbench.register_user_data_profile_commands();
         workbench.register_profiles_editor_commands();
         workbench.register_settings_import_commands();
@@ -1298,7 +1282,6 @@ impl Workbench {
         workbench.register_appearance_customization_commands();
         workbench.register_host_commands();
         workbench.register_activation_error_commands();
-        workbench.register_extension_bisect_commands();
         workbench.register_workspace_commands();
         workbench.register_workspace_editing_commands();
         workbench.register_dialog_commands();
@@ -1308,23 +1291,15 @@ impl Workbench {
         workbench.register_banner_commands();
         workbench.register_url_commands();
         workbench.register_local_history_commands();
-        workbench.register_extensions_view_commands();
         workbench.register_view_focus_commands();
         workbench.register_part_navigation_commands();
         workbench.register_move_view_actions();
-        workbench.register_workspace_recommendations_commands();
         workbench.register_localization_commands();
         workbench.register_new_file_commands();
         workbench.register_welcome_page_commands();
         workbench.register_playground_commands();
         workbench.register_process_explorer_commands();
         workbench.register_auxiliary_window_commands();
-        workbench.register_debug_commands();
-        workbench.register_debug_console_commands();
-        workbench.register_repl_suggest_commands();
-        workbench.register_breakpoint_widget_commands();
-        workbench.register_testing_commands();
-        workbench.register_testing_peek_commands();
         workbench.register_menubar_commands();
         // Keybindings resolve before the focused element sees the key, and with nothing focused too.
         let entity = cx.entity().downgrade();
@@ -1385,7 +1360,6 @@ impl Workbench {
         workbench.native_title_bar = workbench.setting("window.titleBarStyle") == "native";
         workbench.window_controls_hidden = workbench.setting("window.controlsStyle") == "hidden";
         workbench.stores = workbench.configured_stores();
-        workbench.register_store_searches(&exthost::stores::Stores::default());
         workbench.customize_theme(cx);
         workbench.editors.set_previews_disabled(workbench.setting("workbench.editor.enablePreview") == false);
         workbench

@@ -1635,7 +1635,7 @@ pub fn menu_group_actions(registry: &[MenuItem], menu: MenuId, context: &dyn Con
 /// `menu_actions` of the items `keep` takes, their submenus whole.
 pub fn menu_item_actions(registry: &[MenuItem], menu: MenuId, context: &dyn Context, keep: impl Fn(&MenuItem) -> bool) -> Vec<MenuAction> {
     let holds = |expr: &Option<Expr>| expr.as_ref().is_none_or(|expr| expr.evaluate(context));
-    let mut items: Vec<&MenuItem> = registry.iter().filter(|item| item.menu == menu && keep(item) && holds(&item.when)).collect();
+    let mut items: Vec<&MenuItem> = registry.iter().filter(|item| item.menu == menu && crate::liteedit::menu_entry(&item.entry) && keep(item) && holds(&item.when)).collect();
     items.sort_by(|a, b| compare_menu_items(a, b));
     let mut actions = Vec::new();
     let mut group: Option<&str> = None;

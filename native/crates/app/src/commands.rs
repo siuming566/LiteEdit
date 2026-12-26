@@ -55,8 +55,10 @@ pub fn is_position(value: &Value) -> bool {
 
 impl Commands {
     pub fn register(&mut self, id: impl Into<String>, handler: impl Fn(&mut Workbench, Vec<Value>, &mut Window, &mut Context<Workbench>) -> Outcome + 'static) -> Registration {
+        let id: String = id.into();
+        if !crate::liteedit::enabled(&id) { return 0; }
         self.next_registration += 1;
-        self.handlers.entry(id.into()).or_default().push((self.next_registration, Rc::new(handler)));
+        self.handlers.entry(id).or_default().push((self.next_registration, Rc::new(handler)));
         self.next_registration
     }
 

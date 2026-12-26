@@ -440,7 +440,7 @@ pub fn enabled_commands(menu: &[MenuItem], context: &dyn Context, commands: &Com
     let holds = |expr: &Option<Expr>| expr.as_ref().is_none_or(|expr| expr.evaluate(context));
     let mut picks = Vec::new();
     for item in menu {
-        if (item.source.is_none() && commands.get(&item.id).is_none()) || !holds(&item.when) || !holds(&item.precondition) {
+        if !crate::liteedit::enabled(&item.id) || (item.source.is_none() && commands.get(&item.id).is_none()) || !holds(&item.when) || !holds(&item.precondition) {
             continue;
         }
         picks.push(CommandPick { id: item.id.clone(), label: strip_icons(&item.label()), category: item.category.clone(), description: item.description.clone() });

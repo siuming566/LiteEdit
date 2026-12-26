@@ -67,6 +67,7 @@ mod diagnostics;
 mod list_tree;
 mod link_computer;
 mod local_history;
+mod liteedit;
 mod main_thread;
 mod main_thread_commands;
 mod main_thread_github;
@@ -173,7 +174,7 @@ use config::registry::Registry;
 use config::service::Settings;
 use config::workspace::Workspace;
 use exthost::extension_development::{ExtensionDevelopment, ExtensionHostDebug};
-use exthost::extension_management::{UserExtensions, add_user_extensions};
+use exthost::extension_management::UserExtensions;
 use exthost::main_thread_storage::MainThreadStorage;
 use exthost::scan::{ScannedExtension, scan_builtin_extensions};
 use exthost::session::SessionPaths;
@@ -669,7 +670,6 @@ fn prepare_window(request: WindowRequest, cx: &mut App) -> anyhow::Result<(Prepa
     });
     let user_extensions = UserExtensions { global_storage: Some(user_data.join("User/globalStorage")), extensions_file: profile.current.extensions_resource.clone(), profiles_home: Some(profiles_home), ..UserExtensions::new(user_extensions_folder, &VERSION) };
     let mut extensions = builtins.clone();
-    add_user_extensions(&mut extensions, user_extensions.scan()?);
     if let Some(development) = &development {
         development.add_extension(&mut extensions)?;
     }
@@ -937,7 +937,6 @@ fn build_workbench(prepared: PreparedWindow, window: &mut Window, cx: &mut gpui:
     workbench.start_keybindings_watcher(cx);
     workbench.start_snippets_watcher(cx);
     workbench.start_system_wide_keybindings(cx);
-    workbench.register_update_actions(window, cx);
     workbench.menus.extend(menus::extension_menus(&extensions));
     workbench.command_icons = menus::command_icons(&extensions);
     workbench.submenu_icons = menus::submenu_icons(&extensions);
@@ -949,7 +948,6 @@ fn build_workbench(prepared: PreparedWindow, window: &mut Window, cx: &mut gpui:
     workbench.set_tree_views(&extensions, cx);
     extension_point_messages::report(&extensions);
     workbench.extensions = extensions.clone();
-    workbench.start_tasks();
     if let Some(folder) = &export_default_keybindings {
         match workbench.export_default_keybindings(folder) {
             Ok(path) => eprintln!("[workbench.contrib.keybindingsExport] Wrote {}", path.display()),
@@ -965,12 +963,7 @@ fn build_workbench(prepared: PreparedWindow, window: &mut Window, cx: &mut gpui:
     workbench.watch_recently_opened(window, cx);
     workbench.watch_window_focus(window, cx);
     workbench.watch_window_close(window, cx);
-    workbench.set_installed_extensions(builtins.clone(), user_extensions.clone_for_profile(), developed.clone(), cx);
-    workbench.start_extensions_watcher(cx);
     workbench.set_user_data_profiles(profile, cx);
-    workbench.install_template_extensions(window, cx);
-    workbench.offer_settings_import(window, cx);
-    workbench.start_terminal_host();
     workbench.watch_editor_focus(window, cx);
     workbench.watch_comment_reply_blur(window, cx);
     workbench.show_trust_modal_on_start(window, cx);
@@ -994,12 +987,10 @@ fn build_workbench(prepared: PreparedWindow, window: &mut Window, cx: &mut gpui:
     if restores_parts {
         workbench.restore_auxiliary_windows(cx);
     }
-    workbench.revive_terminals(window, cx);
     // A command-line diff opens asynchronously. Do not cover it with the startup page.
     if restores_parts {
         workbench.run_startup_page(args.iter().any(|arg| arg == "--skip-welcome"), window, cx);
     }
-    workbench.show_release_notes_after_update(args.iter().any(|arg| arg == "--skip-release-notes"), window, cx);
     perf::set_startup_editors(workbench.visible_editor_ids());
     perf::mark("code/didRestoreEditors");
     if let Some(url) = &open_url {
@@ -1415,13 +1406,13 @@ fn apply_shell_env(_force_disable: bool, _user_data: &Path) -> Option<String> {
 /// system extensions and, run from a checkout, the port's own (extensions/builtin, which a package copies into `extensions`).
 pub(crate) fn scan_system_extensions(app_root: &Path) -> anyhow::Result<Vec<ScannedExtension>> {
     let extensions_dir = std::env::var_os("VSCODE_GPUI_EXTENSIONS").map(PathBuf::from).unwrap_or_else(|| app_root.join("extensions"));
+    // Read static language, grammar, icon and theme contributions only.
     let mut extensions = scan_builtin_extensions(&extensions_dir)?;
-    let lists = ["builtInExtensions", "portBuiltInExtensions"].map(|key| product::get(key).as_array().into_iter().flatten());
-    let names = lists.into_iter().flatten().filter_map(|extension| extension["name"].as_str());
-    extensions.extend(exthost::scan::scan_dev_system_extensions(app_root, names)?);
-    if !product::is_bundled(app_root) {
-        extensions.extend(scan_builtin_extensions(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../extensions/builtin")))?);
-    }
+    extensions.retain(|ext| {
+        let contributes = &ext.description["contributes"];
+        ["languages", "grammars", "themes", "iconThemes", "productIconThemes", "snippets"]
+            .iter().any(|key| contributes.get(*key).is_some())
+    });
     Ok(extensions)
 }
 
