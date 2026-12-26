@@ -224,6 +224,7 @@ impl Workbench {
     /// A new host for the window's running extensions; the old one's documents, editors and tabs are sent again.
     fn start_extension_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(launch) = self.host_launch.clone() else {
+            #[cfg(test)]
             self.extension_host_started(cx);
             return;
         };

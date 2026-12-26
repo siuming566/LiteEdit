@@ -747,9 +747,6 @@ impl Workbench {
         self.theme.set_extension_colors(&running);
         self.set_tree_views(&running, cx);
         crate::extension_point_messages::report(&running);
-        self.host.set_running_extensions(&running);
-        self.set_running_rscode_extensions(&running);
-        self.set_running_zed_extensions(&running);
         self.extensions = running;
         // workbenchThemeService.ts: a theme registry change restores the themes the settings name, which an install may have brought.
         let previous_theme = self.theme.settings_id.clone();

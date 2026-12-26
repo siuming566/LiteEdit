@@ -1,6 +1,6 @@
-//! The native app: the workbench, themed from the built-in theme files, over the running extension host.
+//! The native app: the workbench, themed from the built-in theme files, without an extension host.
 //! Usage: rscode [folder or .code-workspace file [file]] [--theme <settings id>] [--user-data-dir <dir>] [--screenshot <png>]
-//! [--screenshot-keys "<keystroke> ..."] [--screenshot-input <steps>] [--node] [--export-default-keybindings [<folder>]]
+//! [--screenshot-keys "<keystroke> ..."] [--screenshot-input <steps>] [--export-default-keybindings [<folder>]]
 //!   [--extensionDevelopmentPath=<dir> [--extensionTestsPath=<path>]]: the app exits with the test runner's code.
 // A GUI binary as Electron's, so a start from Explorer opens no console; cli::route_stdio_to_console finds the terminal's.
 #![cfg_attr(windows, windows_subsystem = "windows")]
@@ -177,12 +177,10 @@ use exthost::extension_management::{UserExtensions, add_user_extensions};
 use exthost::main_thread_storage::MainThreadStorage;
 use exthost::scan::{ScannedExtension, scan_builtin_extensions};
 use exthost::session::SessionPaths;
-use exthost::Runtime;
 use gpui::{App, Bounds, Keystroke, TitlebarOptions, Window, WindowBounds, WindowOptions, point, prelude::*, px, size};
 use gpui_platform::application;
 use serde_json::json;
 use anyhow::Context as _;
-use extension_host_start::{HostLaunch, HostProcess, HostStart};
 use languages::Languages;
 use theme::load_theme;
 use workbench::Workbench;
@@ -204,7 +202,6 @@ fn main() -> anyhow::Result<()> {
     if args.get(1).is_some_and(|arg| arg == update::install::APPLY_UPDATE) {
         return update::install::apply_update(&args[2..]);
     }
-    let runtime = if args.iter().any(|arg| arg == "--node") { Runtime::Node } else { Runtime::Bun };
     let flag_value = |flag: &str| args.iter().position(|arg| arg == flag).and_then(|i| args.get(i + 1)).cloned();
     // Packaged (product::BUNDLED_APP) the app files sit beside the binary's folder; run from the
     // checkout they are the VS Code tree (VSCODE_SRC, native/vscode_src.rs).
@@ -227,7 +224,7 @@ fn main() -> anyhow::Result<()> {
     if product::is_stable() {
         config::registry::use_stable_quality();
     }
-    encoding_guess::set_app_root(&app_root);
+    // Leave the optional JS encoding worker unconfigured. Native BOM detection still works.
     languages::set_app_root(&app_root);
     if cli_start {
         std::process::exit(cli::main(args, &working_dir, &app_root));
@@ -313,7 +310,7 @@ fn main() -> anyhow::Result<()> {
     let restores = !(development.is_some() || cli_profile.is_forced() || screenshot.is_some() || export_default_keybindings.is_some() || open_url.is_some());
     // Read once: a change of argv.json needs a restart, as upstream.
     let window_args = [args.as_slice(), &exthost::proposed_api::argv_json_arguments(&output::log_levels::argv_file(&home))].concat();
-    let app = AppState { args: window_args, runtime, user_data, app_root, builtins, user_extensions_folder: extensions_folder, shared_storage };
+    let app = AppState { args: window_args, user_data, app_root, builtins, user_extensions_folder: extensions_folder, shared_storage };
     let mut startup: Vec<_> = startup_requests(command_line, WindowRequest { development, host_debug: ExtensionHostDebug::from_args(&args), open_url, screenshot, screenshot_keys, screenshot_input, export_default_keybindings, profile: cli_profile, ..WindowRequest::default() }).collect();
     #[cfg(target_os = "macos")]
     touch_bar::ignore_stale_finder_observations();
@@ -409,7 +406,6 @@ fn main() -> anyhow::Result<()> {
 /// application storage.
 pub(crate) struct AppState {
     args: Vec<String>,
-    runtime: Runtime,
     pub user_data: PathBuf,
     app_root: PathBuf,
     builtins: Vec<ScannedExtension>,
@@ -635,7 +631,6 @@ struct PreparedWindow {
     cli_profile: CliProfile,
     native_title_bar: Option<bool>,
     args: Vec<String>,
-    runtime: Runtime,
     user_data: PathBuf,
     app_root: PathBuf,
     builtins: Vec<ScannedExtension>,
@@ -665,7 +660,7 @@ struct PreparedWindow {
 fn prepare_window(request: WindowRequest, cx: &mut App) -> anyhow::Result<(PreparedWindow, Option<windows_state::UiState>)> {
     let WindowRequest { workspace, files, development, host_debug, open_url, screenshot, screenshot_keys, screenshot_input, export_default_keybindings, backup_folder, ui, profile: cli_profile, no_recent_entry, native_title_bar } = request;
     let app = cx.global::<AppState>();
-    let (args, runtime, user_data, app_root, builtins, shared_storage) = (app.args.clone(), app.runtime, app.user_data.clone(), app.app_root.clone(), app.builtins.clone(), app.shared_storage.clone());
+    let (args, user_data, app_root, builtins, shared_storage) = (app.args.clone(), app.user_data.clone(), app.app_root.clone(), app.builtins.clone(), app.shared_storage.clone());
     let flag_value = |flag: &str| args.iter().position(|arg| arg == flag).and_then(|i| args.get(i + 1)).cloned();
     let user_extensions_folder = app.user_extensions_folder.clone();
     let (profile, default_profile, profiles_home) = cx.update_global(|service: &mut user_data_profile::UserDataProfilesService, _| {
@@ -804,7 +799,6 @@ fn prepare_window(request: WindowRequest, cx: &mut App) -> anyhow::Result<(Prepa
         cli_profile,
         native_title_bar,
         args,
-        runtime,
         user_data,
         app_root,
         builtins,
@@ -882,7 +876,6 @@ fn build_workbench(prepared: PreparedWindow, window: &mut Window, cx: &mut gpui:
         cli_profile,
         native_title_bar,
         args,
-        runtime,
         user_data,
         app_root,
         builtins,
@@ -906,8 +899,8 @@ fn build_workbench(prepared: PreparedWindow, window: &mut Window, cx: &mut gpui:
     } = prepared;
     perf::mark("code/willStartWorkbench");
     let languages = Languages::new(&extensions);
-    let (host_start, mut host) = HostStart::new(theme.kind, &languages);
-    host.configuration_scopes = development.is_some();
+    // Keep local editor bookkeeping with a disconnected sender. No host or restart target.
+    let host = host_sync::HostSync::new(std::sync::mpsc::channel().0);
     perf::mark("code/willCreateWorkbenchContributions/1");
     let mut workbench = Workbench::new(theme, app_root.clone(), workspace.clone(), languages, settings.clone(), host, cx);
     if let Some(native_title_bar) = native_title_bar {
@@ -955,8 +948,6 @@ fn build_workbench(prepared: PreparedWindow, window: &mut Window, cx: &mut gpui:
     workbench.color_themes = color_themes;
     workbench.set_tree_views(&extensions, cx);
     extension_point_messages::report(&extensions);
-    workbench.host.set_running_extensions(&extensions);
-    workbench.set_running_rscode_extensions(&extensions);
     workbench.extensions = extensions.clone();
     workbench.start_tasks();
     if let Some(folder) = &export_default_keybindings {
@@ -1004,22 +995,18 @@ fn build_workbench(prepared: PreparedWindow, window: &mut Window, cx: &mut gpui:
         workbench.restore_auxiliary_windows(cx);
     }
     workbench.revive_terminals(window, cx);
-    workbench.run_startup_page(args.iter().any(|arg| arg == "--skip-welcome"), window, cx);
+    // A command-line diff opens asynchronously. Do not cover it with the startup page.
+    if restores_parts {
+        workbench.run_startup_page(args.iter().any(|arg| arg == "--skip-welcome"), window, cx);
+    }
     workbench.show_release_notes_after_update(args.iter().any(|arg| arg == "--skip-release-notes"), window, cx);
     perf::set_startup_editors(workbench.visible_editor_ids());
     perf::mark("code/didRestoreEditors");
     if let Some(url) = &open_url {
         workbench.open_protocol_url(url, window, cx);
     }
-    let launch = HostLaunch { process: HostProcess::Runtime(runtime), user_data: user_data.clone() };
-    workbench.host_launch = Some(launch.clone());
-    let activated = workbench.spawn_extension_host(host_start, launch, development, window, cx);
     if let Some(path) = screenshot {
         cx.spawn_in(window, async move |workbench, cx| {
-            if activated.await.is_err() {
-                return;
-            }
-            // Captured once eager extensions are up, so the frame shows the workbench as the host left it.
             cx.background_executor().timer(Duration::from_millis(500)).await;
             if !screenshot_keys.is_empty() {
                 cx.update(|window, cx| {

@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 
 use super::Workbench;
 use crate::commands::Outcome;
-use crate::language_detection::{detected_languages, text_for_detection};
+#[cfg(test)]
+use crate::language_detection::detected_languages;
 
 /// textEditorModel.ts `AUTO_DETECT_LANGUAGE_THROTTLE_DELAY`.
 const AUTO_DETECT_DELAY: Duration = Duration::from_millis(600);
@@ -70,18 +71,11 @@ impl Workbench {
 
     /// `LanguageDetectionWorkerClient.detectLanguage`: the language of the file name, else the model's languages
     /// best first, for `detected_language`.
-    pub(super) fn detect_language(&mut self, scheme: &str, path: &Path) -> impl std::future::Future<Output = Detection> + use<> {
+    pub(super) fn detect_language(&mut self, _scheme: &str, path: &Path) -> impl std::future::Future<Output = Detection> + use<> {
         // `_guessLanguageIdByUri`: by the resource only, without the first line.
         let quick_guess = self.languages.guess_language(path, "").map(str::to_owned);
-        let lines = self.editors.model(scheme, path).filter(|_| quick_guess.is_none()).map(|model| model.document().lines.clone());
-        let request = lines.and_then(|lines| self.run_language_model(text_for_detection(&lines)));
-        async move {
-            match (quick_guess, request) {
-                (Some(language), _) => Detection::Language(language),
-                (None, Some(request)) => Detection::Model(request.await.map(|results| detected_languages(&results)).unwrap_or_default()),
-                (None, None) => Detection::Model(Vec::new()),
-            }
-        }
+        // File associations remain available without the JS language model.
+        std::future::ready(quick_guess.map_or_else(|| Detection::Model(Vec::new()), Detection::Language))
     }
 
     /// `getLanguageId` of the first model language that maps to one: a registered id, else the language of `file.<id>`.
