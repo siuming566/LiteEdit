@@ -24,7 +24,6 @@ use crate::multi_diff_editor::MULTI_DIFF_EDITOR_SCHEME;
 use crate::editor::{ContentChanged, EditReason, EditorGroup, OpenEditor, Position, Selection, uri_string, uri_value};
 use crate::notebook::{CELL_SCHEME, NOTEBOOK_EDITOR_SCHEME};
 use crate::theme::ThemeKind;
-use crate::workbench::terminal_editor::TERMINAL_EDITOR_SCHEME;
 use crate::workbench::welcome_page::{GETTING_STARTED_PATH, WALKTHROUGH_SCHEME, is_getting_started_page};
 
 #[derive(Debug)]
@@ -698,7 +697,7 @@ impl HostSync {
 /// code blocks are text models. An extension that took the Welcome page for a document resolved its folder to `/`
 /// (rscode#535).
 fn is_entry(editor: &OpenEditor) -> bool {
-    editor.document().too_large_for_syncing || matches!(editor.document().scheme.as_str(), WALKTHROUGH_SCHEME | DIFF_EDITOR_SCHEME | MULTI_DIFF_EDITOR_SCHEME | crate::merge_editor::MERGE_EDITOR_SCHEME | NOTEBOOK_EDITOR_SCHEME | TERMINAL_EDITOR_SCHEME | crate::workbench::modal_editor_group::PREFERENCES_EDITOR_SCHEME) || editor.document().open_error.is_some()
+    editor.document().too_large_for_syncing || matches!(editor.document().scheme.as_str(), WALKTHROUGH_SCHEME | DIFF_EDITOR_SCHEME | MULTI_DIFF_EDITOR_SCHEME | crate::merge_editor::MERGE_EDITOR_SCHEME | NOTEBOOK_EDITOR_SCHEME | crate::workbench::modal_editor_group::PREFERENCES_EDITOR_SCHEME) || editor.document().open_error.is_some()
 }
 /// An editor the host has no `TextEditor` for: a comment input, a model over the sync limit, the Welcome page and the
 /// Editor Playground (`is_entry`).
@@ -843,13 +842,6 @@ fn tab_dto(group: u32, editor: &OpenEditor, active: bool, sync: &HostSync) -> Va
         if let Some(title) = sync.walkthrough_tabs.get(&editor.document().path) {
             tab["label"] = json!(title);
         }
-    }
-    // mainThreadEditorTabs.ts: TabInputKind.TerminalEditorInput.
-    if let Some(title) = sync.terminal_tabs.get(&editor.document().path).filter(|_| editor.document().scheme == TERMINAL_EDITOR_SCHEME) {
-        tab["id"] = json!(format!("{group}~terminalEditor-workbench.editors.terminal-{} ", editor.document().uri_string()));
-        tab["label"] = json!(title);
-        tab["input"] = json!({ "kind": 8 });
-        tab["editorId"] = json!("terminalEditor");
     }
     // mainThreadEditorTabs.ts: TabInputKind.NotebookInput, its editor id is the notebook type.
     if editor.document().scheme == NOTEBOOK_EDITOR_SCHEME

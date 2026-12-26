@@ -186,12 +186,6 @@ impl Workbench {
             .child(cell(columns[2]).child(highlighted(&marker.message, &item.message, highlight)))
             .child(cell(columns[3]).child(highlighted(&item.file, &item.file_matches, highlight).flex_none()).child(div().ml(px(6.)).opacity(0.7).min_w_0().truncate().child(crate::nls::localize_args("vs/workbench/contrib/markers/browser/messages#markers.panel.at.ln.col.number", "[Ln {0}, Col {1}]", &[&marker.start_line.to_string(), &marker.start_column.to_string()]))))
             .child(cell(columns[4]).child(highlighted(marker.source.as_deref().unwrap_or_default(), &item.source, highlight)))
-            .on_mouse_down(MouseButton::Right, {
-                let marker = marker.clone();
-                cx.listener(move |workbench, event: &MouseDownEvent, window, cx| {
-                    workbench.show_problems_marker_context_menu(&marker, event.position, window, cx);
-                })
-            })
             .on_click(cx.listener(move |workbench, _, window, cx| workbench.open_marker_related(&target, window, cx)))
             .into_any_element()
     }

@@ -11,7 +11,6 @@ use crate::debug::configuration::compare_presentation;
 use crate::filters::matches_fuzzy_separate;
 use crate::quick_input::{Button, Entry, Item};
 use crate::workbench::Workbench;
-use crate::workbench::debug_task_runner::DebugTasks;
 
 /// debugCommands.ts `DEBUG_QUICK_ACCESS_PREFIX`.
 pub const PREFIX: &str = "debug ";
@@ -135,7 +134,7 @@ impl Workbench {
                 self.debug.selected = Some((Some(folder.clone()), name.clone()));
                 self.debug.selected_type = None;
                 self.store_selected_configuration();
-                drop(self.start_debugging(Some(folder), json!(name), json!({ "startedByUser": true }), DebugTasks::PreLaunch, window, cx));
+                drop(self.start_debugging(Some(folder), json!(name), json!({ "startedByUser": true }), window, cx));
             }
             // `ADD_CONFIGURATION_ID` with the folder's launch.json.
             DebugPick::AddConfiguration(folder) => {

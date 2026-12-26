@@ -1649,19 +1649,6 @@ impl Workbench {
             )
     }
 
-    /// Posts `message` to the webview of each notebook editor `accepts` takes (by editor id and notebook); whether one
-    /// had a webview to take it (backLayerWebView.ts `receiveMessageHandler`, `postKernelMessage`).
-    pub(super) fn post_to_notebook_webviews(&mut self, message: Value, accepts: impl Fn(&notebook::NotebookEditor) -> bool) -> bool {
-        let tabs: Vec<u32> = self.host.notebooks.editors.iter().filter(|editor| accepts(editor)).map(|editor| editor.tab_model_id).collect();
-        let mut sent = false;
-        for tab in tabs {
-            if let Some(back_layer) = self.notebook_views.views.get_mut(&tab).and_then(|view| view.webview.as_mut()) {
-                back_layer.post(message.clone());
-                sent = true;
-            }
-        }
-        sent
-    }
 
     /// The active notebook editor shows markup cell `handle` in edit mode.
     pub(super) fn edit_markup_cell(&mut self, handle: u64) {

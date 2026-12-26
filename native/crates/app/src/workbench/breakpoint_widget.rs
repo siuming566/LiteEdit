@@ -141,64 +141,6 @@ fn breakpoint_kind(log: bool) -> std::borrow::Cow<'static, str> {
 
 
 impl Workbench {
-    pub(super) fn register_breakpoint_widget_commands(&mut self) {
-        self.commands.register("breakpointWidget.action.acceptInput", |workbench, _, window, cx| {
-            workbench.accept_breakpoint_widget(window, cx);
-            Outcome::done()
-        });
-        self.commands.register("closeBreakpointWidget", |workbench, _, window, cx| {
-            workbench.close_breakpoint_widget(window, cx);
-            Outcome::done()
-        });
-        self.commands.register("_debug.breakpointWidget.selectTrigger", |workbench, args, window, cx| {
-            if let Some(widget) = workbench.breakpoint_widget.as_mut() {
-                widget.triggered_by = args.first().and_then(Value::as_str).map(str::to_owned);
-            }
-            window.focus(&workbench.debug_view.widget_focus, cx);
-            cx.notify();
-            Outcome::done()
-        });
-        // The glyph margin and inline breakpoint context menus' actions, with `[uri, line, column?]` arguments.
-        self.commands.register("_debug.gutter.addBreakpoint", |workbench, args, _, cx| {
-            let (uri, line, column) = gutter_args(&args);
-            let change = workbench.debug.model.add_breakpoints(&uri, vec![BreakpointData { column, ..BreakpointData::at(line) }]);
-            workbench.breakpoints_changed(change, true, cx);
-            Outcome::done()
-        });
-        let adds = [("_debug.gutter.addConditionalBreakpoint", WidgetContext::Condition), ("_debug.gutter.addLogpoint", WidgetContext::LogMessage), ("_debug.gutter.addTriggeredBreakpoint", WidgetContext::TriggerPoint)];
-        for (id, context) in adds {
-            self.commands.register(id, move |workbench, args, window, cx| {
-                let (_, line, column) = gutter_args(&args);
-                workbench.show_breakpoint_widget(line, column, None, context, window, cx);
-                Outcome::done()
-            });
-        }
-        self.commands.register("_debug.gutter.runToLine", |workbench, args, window, cx| {
-            let (uri, line, _) = gutter_args(&args);
-            workbench.run_to_line(&uri, line, None, window, cx);
-            Outcome::done()
-        });
-        // The actions on one breakpoint, with its id as the argument.
-        self.commands.register("_debug.gutter.editBreakpoint", |workbench, args, window, cx| {
-            let Some(breakpoint) = args.first().and_then(Value::as_str).and_then(|id| workbench.debug.model.breakpoint(id)) else { return Outcome::done() };
-            let (line, id) = (breakpoint.line_number(), breakpoint.id().to_owned());
-            workbench.show_breakpoint_widget(line, None, Some(id), WidgetContext::Condition, window, cx);
-            Outcome::done()
-        });
-        self.commands.register("_debug.gutter.removeBreakpoint", |workbench, args, _, cx| {
-            let ids: Vec<String> = args.first().and_then(Value::as_str).map(str::to_owned).into_iter().collect();
-            let change = workbench.debug.model.remove_breakpoints(&ids);
-            workbench.breakpoints_changed(change, true, cx);
-            Outcome::done()
-        });
-        self.commands.register("_debug.gutter.toggleBreakpoint", |workbench, args, _, cx| {
-            let Some(breakpoint) = args.first().and_then(Value::as_str).and_then(|id| workbench.debug.model.breakpoint(id)) else { return Outcome::done() };
-            let (id, enabled) = (breakpoint.id().to_owned(), breakpoint.base.enabled);
-            let change = workbench.debug.model.set_enablement(&id, !enabled);
-            workbench.breakpoints_changed(change, true, cx);
-            Outcome::done()
-        });
-    }
 
     /// breakpointEditorContribution.ts's gutter actions generator, the line-number menu's `2_debug` group: the
     /// `getContextMenuActions` of the line's breakpoints.
@@ -468,43 +410,6 @@ impl Workbench {
         .detach();
     }
 
-    /// breakpointEditorContribution.ts `getContextMenuActions`.
-    /// `BreakpointWidget.show`: a zone of two lines below the line, the input focused with the breakpoint's value.
-    pub(crate) fn show_breakpoint_widget(&mut self, line: u32, column: Option<u32>, breakpoint: Option<String>, context: WidgetContext, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_breakpoint_widget(window, cx);
-        let viewport = self.editors.viewport;
-        let Some(editor) = self.editors.active_mut() else { return };
-        let existing = breakpoint.as_deref().and_then(|id| self.debug.model.breakpoint(id));
-        let text = |value: Option<&String>| value.cloned().unwrap_or_default();
-        let (condition, hit_count, log_message) = (text(existing.and_then(|bp| bp.base.condition.as_ref())), text(existing.and_then(|bp| bp.base.hit_condition.as_ref())), text(existing.and_then(|bp| bp.base.log_message.as_ref())));
-        // breakpointWidget.ts: an existing logpoint opens on its message, a hit count without a condition on it, a
-        // triggered breakpoint on Wait for Breakpoint.
-        let context = match (existing, context) {
-            (Some(_), _) if !log_message.is_empty() => WidgetContext::LogMessage,
-            (Some(_), _) if condition.is_empty() && !hit_count.is_empty() => WidgetContext::HitCount,
-            (Some(existing), _) if existing.triggered_by.is_some() => WidgetContext::TriggerPoint,
-            (_, context) => context,
-        };
-        // `createTriggerBreakpointInput`: the breakpoint's trigger, else the first candidate for a breakpoint without one.
-        let candidates = trigger_candidates(&self.debug.model, breakpoint.as_deref());
-        let triggered_by = match existing.and_then(|existing| existing.triggered_by.as_ref()) {
-            Some(id) => candidates.iter().find(|candidate| candidate.id() == id),
-            None => candidates.first(),
-        }
-        .map(|candidate| candidate.id().to_owned());
-        let zone_id = editor.add_view_zone(Some(Position::new(line as usize - 1, 0)), 2. * viewport.line_height);
-        let mut input = InputBox::default();
-        input.set_value(match context {
-            WidgetContext::Condition | WidgetContext::TriggerPoint => condition.clone(),
-            WidgetContext::HitCount => hit_count.clone(),
-            WidgetContext::LogMessage => log_message.clone(),
-        });
-        let uri = editor.document().uri();
-        self.breakpoint_widget = Some(BreakpointWidget { model_uri: editor.document().uri_string(), uri, line, column, zone_id, breakpoint, context, input, condition, hit_count, log_message, triggered_by });
-        self.debug_view.widget_view.reset();
-        window.focus(&self.debug_view.widget_focus, cx);
-        cx.notify();
-    }
 
     pub(crate) fn close_breakpoint_widget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(widget) = self.breakpoint_widget.take() else { return };
@@ -723,9 +628,6 @@ fn trigger_candidates<'a>(model: &'a DebugModel, own: Option<&str>) -> Vec<&'a B
     model.breakpoints.iter().filter(|breakpoint| Some(breakpoint.id()) != own && breakpoint.base.log_message.is_none()).collect()
 }
 
-fn gutter_args(args: &[Value]) -> (Value, u32, Option<u32>) {
-    (args.first().cloned().unwrap_or_default(), args.get(1).and_then(Value::as_u64).unwrap_or(1) as u32, args.get(2).and_then(Value::as_u64).map(|column| column as u32))
-}
 
 #[cfg(test)]
 mod tests {

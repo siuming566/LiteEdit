@@ -2,11 +2,11 @@
 
 A Windows x64 editor derived from [RSCode v1.151.0.6](https://github.com/rokartur/rscode/tree/408c9e284dbfa3ce12127391db5fb3cbb55e3b5d). The sidebar contains Explorer and Search. The editor supports syntax highlighting and two-file comparison.
 
-This development build omits the extension host, terminal host and task runner at startup. The workbench still shares Rust types and dependencies with removed services. The build still needs Zig. Cargo still emits rscode.exe. Windows builds use the LiteEdit icon. Syntax highlighting uses the bundled TextMate grammars without a WebAssembly runtime. See LICENSE.txt and NOTICE.txt for attribution.
+This development build omits the extension host, terminal host and task runner at startup. The workbench still shares Rust types and dependencies with removed services. Cargo still emits rscode.exe. Windows builds use the LiteEdit icon. Syntax highlighting uses the bundled TextMate grammars without a WebAssembly runtime. See LICENSE.txt and NOTICE.txt for attribution.
 
 ## Build on Windows
 
-Install Visual Studio C++ desktop tools with Windows SDK and CMake, Git, Python 3.12+, Rust via rustup and Zig 0.17.1. Put cargo, cmake and zig on PATH. Rust is pinned by native/rust-toolchain.toml. Run from the repository root in PowerShell.
+Install Visual Studio C++ desktop tools with Windows SDK and CMake, Git, Python 3.12+ and Rust via rustup. Put cargo and cmake on PATH. Rust is pinned by native/rust-toolchain.toml. Run from the repository root in PowerShell.
 
     python prepare.py
     Set-Location native

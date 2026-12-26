@@ -110,180 +110,8 @@ impl Workbench {
         self.testing_coverage_context(context);
     }
 
-    /// testServiceImpl.ts `refreshTests` of the controllers, or of all with none: `testing.isRefreshing` holds until
-    /// they answer.
-    pub(super) fn refresh_tests(&mut self, controllers: &[String], cx: &mut Context<Self>) {
-        let all: Vec<String>;
-        let controllers = if controllers.is_empty() {
-            all = self.testing.controllers.keys().cloned().collect();
-            &all
-        } else {
-            controllers
-        };
-        let replies: Vec<_> = controllers.iter().map(|id| self.host.call_cancellable("ExtHostTesting", "$refreshTests", vec![json!(id)])).collect();
-        let id = self.testing.next_refresh;
-        self.testing.next_refresh += 1;
-        let task = cx.spawn(async move |this, cx| {
-            futures::future::join_all(replies).await;
-            let _ = this.update(cx, |workbench, cx| {
-                workbench.testing.refreshes.remove(&id);
-                cx.notify();
-            });
-        });
-        self.testing.refreshes.insert(id, task);
-        cx.notify();
-    }
 
-    /// MainThreadTesting's methods.
-    pub(crate) fn handle_testing_request(&mut self, request: ForwardedRequest, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
-        let args = request.args;
-        let arg = |index: usize| args.get(index).cloned().unwrap_or(Value::Null);
-        let text = |index: usize| args.get(index).and_then(Value::as_str).unwrap_or_default().to_owned();
-        let testing = &mut self.testing;
-        match request.method.as_str() {
-            "$registerTestController" => _ = testing.controllers.insert(text(0), Controller { label: text(1), capabilities: arg(2).as_u64().unwrap_or_default() }),
-            "$updateController" => {
-                if let Some(controller) = testing.controllers.get_mut(&text(0)) {
-                    if let Some(label) = arg(1)["label"].as_str() {
-                        controller.label = label.to_owned();
-                    }
-                    if let Some(capabilities) = arg(1)["capabilities"].as_u64() {
-                        controller.capabilities = capabilities;
-                    }
-                }
-            }
-            "$unregisterTestController" => {
-                let id = text(0);
-                testing.controllers.remove(&id);
-                testing.profiles.retain(|profile| profile.controller_id != id);
-                let diff = [json!({ "op": 3, "itemId": id })];
-                testing.collection.apply(&diff);
-                if testing.subscribed {
-                    self.host.send("ExtHostTesting", "$acceptDiff", vec![json!(diff)]);
-                }
-            }
-            "$subscribeToDiffs" => {
-                testing.subscribed = true;
-                let diff = testing.collection.reviver_diff();
-                self.host.send("ExtHostTesting", "$acceptDiff", vec![json!(diff)]);
-            }
-            "$unsubscribeFromDiffs" => testing.subscribed = false,
-            "$publishDiff" => {
-                let diff = arg(1).as_array().cloned().unwrap_or_default();
-                for root in testing.collection.apply(&diff) {
-                    // treeProjection.ts `storeItem`: a controller root expands at once, which resolves its children.
-                    self.host.send("ExtHostTesting", "$expandTest", vec![json!(root), json!(0)]);
-                }
-                if testing.subscribed {
-                    self.host.send("ExtHostTesting", "$acceptDiff", vec![json!(diff)]);
-                }
-            }
-            "$publishTestRunProfile" => {
-                let mut profile = Profile::from_value(&arg(0));
-                if let Some(is_default) = super::testing_profiles::stored_profile_default(&self.workspace_storage.lock().unwrap(), &profile) {
-                    profile.is_default = is_default;
-                }
-                if testing.controllers.contains_key(&profile.controller_id) {
-                    testing.profiles.retain(|existing| (existing.controller_id.as_str(), existing.profile_id) != (profile.controller_id.as_str(), profile.profile_id));
-                    testing.profiles.push(profile);
-                    self.send_default_profiles();
-                }
-            }
-            "$updateTestRunConfig" => {
-                let (controller, id) = (text(0), arg(1).as_i64());
-                if let Some(profile) = testing.profiles.iter_mut().find(|profile| profile.controller_id == controller && Some(profile.profile_id) == id) {
-                    profile.update(&arg(2));
-                    if arg(2)["isDefault"].is_boolean() {
-                        super::testing_profiles::store_profile_default(&mut self.workspace_storage.lock().unwrap(), profile);
-                    }
-                }
-                self.send_default_profiles();
-            }
-            "$removeTestProfile" => {
-                let (controller, id) = (text(0), arg(1).as_i64());
-                testing.profiles.retain(|profile| !(profile.controller_id == controller && Some(profile.profile_id) == id));
-                self.send_default_profiles();
-            }
-            "$runTests" => {
-                let id = self.run_resolved_tests(arg(0), window, cx);
-                return Outcome::Ready(Ok(json!(id)));
-            }
-            "$startedExtensionTestRun" => {
-                let request = arg(0);
-                let targets = json!({ "group": request["profile"]["group"].as_u64().unwrap_or(GROUP_RUN), "targets": [{ "testIds": request["include"], "controllerId": request["controllerId"], "profileId": request["profile"]["id"] }] });
-                testing.create_result(request["id"].as_str().map(str::to_owned), targets);
-            }
-            "$startedTestRunTask" => {
-                if let Some(result) = testing.result_mut(&text(0)) {
-                    result.add_task(&arg(1));
-                }
-            }
-            "$finishedTestRunTask" => {
-                if let Some(result) = testing.result_mut(&text(0)) {
-                    result.mark_task_complete(&text(1));
-                }
-            }
-            "$finishedExtensionTestRun" => self.finish_test_run(&text(0), cx),
-            "$applyTestRunUpdates" => {
-                let run = text(1);
-                for update in arg(2).as_array().into_iter().flatten() {
-                    self.apply_test_run_update(&run, update);
-                }
-            }
-            "$addTestsToRun" => self.apply_test_run_update(&text(1), &json!({ "type": "tests", "tests": arg(2) })),
-            "$updateTestStateInRun" => self.apply_test_run_update(&text(0), &json!({ "type": "state", "taskId": arg(1), "testId": arg(2), "state": arg(3), "duration": arg(4) })),
-            "$appendTestMessagesInRun" => self.apply_test_run_update(&text(0), &json!({ "type": "messages", "taskId": arg(1), "testId": arg(2), "messages": arg(3) })),
-            "$appendOutputToRun" => self.apply_test_run_update(&text(0), &json!({ "type": "output", "taskId": arg(1), "output": arg(2), "location": arg(3), "testId": arg(4) })),
-            "$markTestRetired" => {
-                if let Ok(test_ids) = serde_json::from_value::<Option<Vec<String>>>(arg(0)) {
-                    for result in &mut testing.results {
-                        result.mark_retired(test_ids.as_deref());
-                    }
-                }
-            }
-            "$appendCoverage" => self.append_coverage(&text(0), &text(1), &arg(2), cx),
-            "$getCoverageDetails" => {
-                let task = testing.results.iter().find(|result| result.id == text(0)).and_then(|result| result.tasks.get(arg(1).as_u64().unwrap_or(u64::MAX) as usize));
-                let file = task.and_then(|task| task.coverage.as_ref()).and_then(|coverage| coverage.file(&crate::testing_coverage::CoverageUri::from_value(&arg(2))));
-                return match file {
-                    Some(file) => Outcome::Pending(self.host.call_cancellable("ExtHostTesting", "$getCoverageDetails", vec![json!(file.id), Value::Null])),
-                    None => Outcome::Ready(Ok(json!([]))),
-                };
-            }
-            _ => {}
-        }
-        if matches!(request.method.as_str(), "$unregisterTestController" | "$publishTestRunProfile" | "$updateTestRunConfig" | "$removeTestProfile") {
-            self.continuous_profiles_changed(window, cx);
-        }
-        cx.notify();
-        Outcome::done()
-    }
 
-    /// `TestRunUpdate`s of a run: tests added, a state, messages or output.
-    fn apply_test_run_update(&mut self, run: &str, update: &Value) {
-        let Some(result) = self.testing.result_mut(run) else { return };
-        let text = |key: &str| update[key].as_str().unwrap_or_default();
-        match text("type") {
-            "tests" => result.add_chain(update["tests"].as_array().map_or(&[], Vec::as_slice)),
-            "state" => result.update_state(text("testId"), text("taskId"), ResultState::from_value(&update["state"]), update["duration"].as_f64()),
-            "messages" => {
-                for message in update["messages"].as_array().into_iter().flatten() {
-                    result.append_message(text("testId"), text("taskId"), message.clone());
-                }
-            }
-            "output" => {
-                // A string, or a VSBuffer the session turned into its bytes.
-                let output = match &update["output"] {
-                    Value::String(output) => output.clone(),
-                    bytes => String::from_utf8_lossy(&bytes.as_array().into_iter().flatten().filter_map(|byte| byte.as_u64().map(|byte| byte as u8)).collect::<Vec<u8>>()).into_owned(),
-                };
-                let test = update["testId"].as_str();
-                result.append_output(text("taskId"), &output, (!update["location"].is_null()).then(|| update["location"].clone()), test);
-                self.test_output_changed(run);
-            }
-            _ => {}
-        }
-    }
 
     /// `markComplete` and the `$publishTestResults` of testResultService.ts's `onResultsChanged`.
     fn finish_test_run(&mut self, run: &str, cx: &mut Context<Self>) {
@@ -298,16 +126,6 @@ impl Workbench {
         self.test_run_finished(run, cx);
     }
 
-    /// mainThreadTesting.ts `onDidChange` of the profiles: `$setDefaultRunProfiles`.
-    pub(super) fn send_default_profiles(&self) {
-        let mut defaults: HashMap<String, Vec<i64>> = HashMap::new();
-        for group in [GROUP_RUN, GROUP_DEBUG, GROUP_COVERAGE] {
-            for profile in self.testing.profiles.iter().filter(|profile| profile.group & group != 0 && profile.is_default) {
-                defaults.entry(profile.controller_id.clone()).or_default().push(profile.profile_id);
-            }
-        }
-        self.host.send("ExtHostTesting", "$setDefaultRunProfiles", vec![json!(defaults)]);
-    }
 
     /// testServiceImpl.ts `runTests`: the tests grouped by the profile of the group that runs each of them.
     /// Without `exclude`, the run excludes the hidden tests (`runResolvedTests`).
@@ -389,12 +207,6 @@ impl Workbench {
         .detach();
     }
 
-    /// `testing.cancelRun`: `$cancelExtensionTestRun` of the running results.
-    pub(crate) fn cancel_test_runs(&mut self) {
-        for result in self.testing.results.iter().filter(|result| result.completed_at.is_none()) {
-            self.host.send("ExtHostTesting", "$cancelExtensionTestRun", vec![json!(result.id), Value::Null]);
-        }
-    }
 }
 
 #[cfg(test)]

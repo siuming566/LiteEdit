@@ -8,17 +8,6 @@ use exthost::scan::ScannedExtension;
 
 pub use config::debuggers::Debugger;
 
-/// `config::debuggers::debuggers` over the scanned extensions; an untyped contribution is an error message of its
-/// extension (debugAdapterManager.ts `debuggersExtPoint.setHandler`).
-pub fn debuggers(extensions: &[ScannedExtension]) -> Vec<Debugger> {
-    for extension in extensions {
-        if extension.description["contributes"]["debuggers"].as_array().into_iter().flatten().any(|debugger| !debugger["type"].as_str().is_some_and(|kind| !kind.is_empty())) {
-            crate::perf::extension_point_message(&extension.id, crate::notifications::Severity::Error, crate::nls::localize_key(Some("vs/workbench/contrib/debug/browser/debugAdapterManager#debugNoType"), "Debugger 'type' can not be omitted and must be of type 'string'.").into_owned());
-        }
-    }
-    let described: Vec<(&str, &Value)> = extensions.iter().map(|extension| (extension.id.as_str(), &*extension.description)).collect();
-    config::debuggers::debuggers(&described)
-}
 
 /// A launch.json of a folder: its `configurations` and `compounds`.
 #[derive(Clone, Debug, Default, PartialEq)]

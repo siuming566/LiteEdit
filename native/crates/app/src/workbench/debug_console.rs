@@ -31,8 +31,6 @@ const HISTORY_STORAGE_KEY: &str = "debug.repl.history";
 const FILTER_HISTORY_STORAGE_KEY: &str = "debug.repl.filterHistory";
 const FILTER_VALUE_STORAGE_KEY: &str = "debug.repl.filterValue";
 
-/// The console's texts in the window's `TextSelection` (repl.css `user-select: text`).
-const REPL_TEXTS: TextSurface = TextSurface::Console;
 
 pub struct DebugConsole {
     pub focus: FocusHandle,
@@ -89,30 +87,6 @@ impl DebugConsole {
 }
 
 impl Workbench {
-    /// debug.contribution.ts registers the Debug Console container in the panel at order 2, after Output.
-    pub(super) fn register_debug_console_panel_view(&mut self) {
-        self.register_panel_view(PanelView {
-            id: DEBUG_PANEL_ID,
-            view_id: REPL_VIEW_ID,
-            title: super::tree_view::static_id(&crate::nls::localize_key(Some("vs/workbench/contrib/debug/browser/debug.contribution#debugPanel"), "Debug Console")),
-            open: |workbench, window, cx| workbench.open_debug_console(true, window, cx),
-            render: |workbench, window, cx| workbench.debug_console_body(window, cx).into_any_element(),
-            actions: |workbench, window, cx| {
-                let find = workbench.search_action("search", "repl.action.find", true, cx);
-                let clear = workbench.search_action("clear-all", "workbench.debug.panel.action.clearReplAction", true, cx);
-                div()
-                    .flex()
-                    .items_center()
-                    .when(workbench.view_filter_in_header(REPL_VIEW_ID), |actions| actions.child(workbench.debug_console_filter_box(window, cx)))
-                    .child(workbench.action_bar_item(REPL_VIEW_ID, "find", find, cx).debug_selector(|| "repl-title-find".into()))
-                    .when(workbench.repl_sessions().len() > 1, |actions| actions.child(workbench.action_bar_item(REPL_VIEW_ID, "session", workbench.repl_session_select(cx), cx)))
-                    .child(workbench.action_bar_item(REPL_VIEW_ID, "clear", clear, cx).debug_selector(|| "repl-title-clear".into()))
-                    .into_any_element()
-            },
-            visible: |_| true,
-            badge: |_| None,
-        });
-    }
 
     /// The Repl view's constructor: the input history, the filter text and its history from workspace storage.
     pub(super) fn restore_debug_console_state(&mut self) {
@@ -170,48 +144,7 @@ impl Workbench {
         }
     }
 
-    fn debug_console_filter_box(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let shown = self.shown_repl_elements();
-        let filtered = shown.iter().filter(|element| self.repl_element_visible(element)).count();
-        let total = shown.len();
-        let console = &self.debug_console;
-        self.view_filter_box(
-            ViewFilter {
-                container: REPL_VIEW_ID,
-                input: InputId::DebugConsoleFilter,
-                focused: console.filter_focus.is_focused(window),
-                placeholder: &crate::nls::localize_key(Some("vs/workbench/contrib/debug/browser/repl#workbench.debug.filter.placeholder"), "Filter (e.g. text, !exclude, \\escape)"),
-                more_filters_checked: false,
-                badge: (total != filtered && total != 0).then(|| crate::nls::localize_args("vs/workbench/contrib/debug/browser/repl#showing filtered repl lines", "Showing {0} of {1}", &[&filtered.to_string(), &total.to_string()])),
-                menu_bounds: console.filter_menu_bounds.clone(),
-                show_menu: None,
-            },
-            cx,
-        )
-    }
 
-    /// replFilter.ts `ReplFilter.filter`: inputs, results and variables always show; an output shows unless an
-    /// `!exclude` term matches it, and, when include terms exist, only if one of them matches.
-    fn repl_element_visible(&self, element: &ReplElement) -> bool {
-        let text = match element {
-            ReplElement::Evaluation { .. } => return true,
-            ReplElement::Variable { .. } => return true,
-            ReplElement::Output { value, source, count, .. } => repl_output_label(value, source.as_ref().map(|(path, _)| path.as_str()), *count),
-        };
-        let mut include_present = false;
-        let mut include_matched = false;
-        for (exclude, query) in parse_repl_filter(&self.debug_console.filter_query) {
-            let matched = crate::filters::matches_fuzzy(&query, &text).is_some();
-            if exclude && matched {
-                return false;
-            }
-            if !exclude {
-                include_present = true;
-                include_matched |= matched;
-            }
-        }
-        !include_present || include_matched
-    }
 
     /// repl.ts `selectSession`: the picked or ended session, the focused one, else the first not cleared.
     pub(super) fn shown_repl_session(&self) -> Option<String> {
@@ -238,127 +171,14 @@ impl Workbench {
         owner.to_owned()
     }
 
-    fn shown_repl_elements(&self) -> Vec<&ReplElement> {
-        let shown = self.shown_repl_session();
-        self.debug.repl.iter().filter(|element| Some(self.repl_owner(repl_element_session(element))) == shown).collect()
-    }
 
-    /// `SelectReplActionViewItem.getSessions`: the sessions with a console of their own.
-    fn repl_sessions(&self) -> Vec<&crate::debug::session::Session> {
-        let separate = |session: &&crate::debug::session::Session| session.parent.is_none() || session.options["repl"] != "mergeWithParent";
-        self.debug.sessions_including_inactive().into_iter().filter(separate).filter(|session| !self.debug_console.ignored_sessions.contains(&session.id)).collect()
-    }
 
-    /// `FocusSessionActionViewItem`: the selected console's session, child sessions indented.
-    fn repl_session_select(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let shown = self.shown_repl_session();
-        let label = self.repl_sessions().into_iter().find(|session| Some(&session.id) == shown.as_ref()).map(|session| session.name.clone()).unwrap_or_default();
-        let bounds = self.debug_console.session_menu_bounds.clone();
-        let foreground = self.foreground_or("dropdown.foreground");
-        div()
-            .id("repl-session-select")
-            .relative()
-            // actionbar.css `.select-container`: `flex: 1` up to 170px. shortcut: fixed 170px, where the reference
-            // shrinks to 60px in a panel too narrow for its actions; flex it if a narrow panel matters.
-            .w(px(170.))
-            .overflow_hidden()
-            .h(px(24.))
-            .flex()
-            .items_center()
-            .pl(px(8.))
-            .pr(px(23.))
-            .border_1()
-            .rounded(px(4.))
-            .cursor_pointer()
-            .text_size(px(11.))
-            .whitespace_nowrap()
-            .bg(self.color("dropdown.background"))
-            .border_color(self.color("dropdown.border"))
-            .text_color(foreground)
-            .child(label)
-            .child(self.icon("chevron-down", 16., 16., foreground).absolute().right(px(4.)))
-            .child(super::output_view::bounds_tracker(bounds.clone()))
-            .on_mouse_down(gpui::MouseButton::Left, cx.listener({
-                let bounds = bounds.clone();
-                move |workbench, _: &gpui::MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    workbench.show_repl_session_menu(bounds.get(), window, cx);
-                }
-            }))
-            .on_click(cx.listener(move |workbench, event: &ClickEvent, window, cx| {
-                if event.is_keyboard() {
-                    workbench.show_repl_session_menu(bounds.get(), window, cx);
-                }
-            }))
-    }
 
-    /// The select box's options, each running `workbench.action.debug.selectRepl` for its session.
-    fn show_repl_session_menu(&mut self, anchor: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let count = self.repl_sessions().len();
-        while self.debug_console.select_commands < count {
-            let index = self.debug_console.select_commands;
-            self.commands.register(format!("workbench.action.debug.selectRepl.{index}"), move |workbench, _, window, cx| {
-                let Some(session) = workbench.repl_sessions().get(index).map(|session| session.id.clone()) else { return Outcome::done() };
-                workbench.select_repl(&session, window, cx);
-                Outcome::done()
-            });
-            self.debug_console.select_commands += 1;
-        }
-        let shown = self.shown_repl_session();
-        let mut actions = Vec::new();
-        for (index, session) in self.repl_sessions().into_iter().enumerate() {
-            let title = match session.parent {
-                Some(_) => format!("\u{a0}\u{a0}{}", session.name),
-                None => session.name.clone(),
-            };
-            actions.push(crate::menus::MenuAction::Command { id: format!("workbench.action.debug.selectRepl.{index}"), title, enabled: true, checked: Some(&session.id) == shown.as_ref(), alt: None });
-        }
-        let context = self.key_context(window);
-        self.show_context_menu_actions(actions, &context, anchor, Vec::new(), window, cx);
-    }
 
-    /// repl.ts `selectRepl`: focus the session, or its stopped or first child (`resolveChildSession`).
-    pub(super) fn select_repl(&mut self, session_id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.debug.session(session_id).is_none() {
-            self.debug_console.selected_session = Some(session_id.to_owned());
-            cx.notify();
-            return;
-        }
-        self.debug_console.selected_session = None;
-        let target = self.resolve_child_session(session_id);
-        let focus = self.debug.focus_target(Some(&target), None);
-        self.set_debug_focus(focus, super::debug_service::Reveal::No, window, cx);
-    }
 
-    /// debugUtils.ts `resolveChildSession`: the session's stopped child, else its first child, else the session.
-    pub(super) fn resolve_child_session(&self, session_id: &str) -> String {
-        let children: Vec<_> = self.debug.sessions.iter().filter(|session| session.parent.as_deref() == Some(session_id)).collect();
-        let child = children.iter().find(|session| session.state(None) == crate::debug::session::State::Stopped).or(children.first());
-        child.map_or(session_id.to_owned(), |session| session.id.clone())
-    }
 
-    /// repl.ts `clearRepl`: empties the shown console; a cleared inactive session leaves the picker.
-    pub(super) fn clear_repl(&mut self) {
-        let Some(shown) = self.shown_repl_session() else { return };
-        let repl = std::mem::take(&mut self.debug.repl);
-        let kept = repl.into_iter().filter(|element| self.repl_owner(repl_element_session(element)) != shown).collect();
-        self.debug.repl = kept;
-        if self.debug.inactive_sessions.iter().any(|session| session.id == shown) {
-            self.debug_console.ignored_sessions.insert(shown);
-            self.debug_console.selected_session = None;
-        }
-    }
 
-    /// replModel.ts `removeReplExpressions`: empties the session's console, the parent's when it merges with it.
-    pub(super) fn remove_repl_expressions(&mut self, session_id: &str) {
-        let owner = self.repl_owner(session_id);
-        let repl = std::mem::take(&mut self.debug.repl);
-        self.debug.repl = repl.into_iter().filter(|element| self.repl_owner(repl_element_session(element)) != owner).collect();
-    }
 
-    pub(super) fn debug_console_visible(&self) -> bool {
-        self.panel_view_visible(DEBUG_PANEL_ID)
-    }
 
     /// `viewsService.openView(REPL_VIEW_ID, focus)`.
     pub(crate) fn open_debug_console(&mut self, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -368,63 +188,7 @@ impl Workbench {
         }
     }
 
-    pub(crate) fn close_debug_console(&mut self, cx: &mut Context<Self>) {
-        self.close_panel_view(DEBUG_PANEL_ID, cx);
-    }
 
-    pub(super) fn register_debug_console_commands(&mut self) {
-        // debugViewlet.ts, in the Run and Debug container's Views submenu.
-        self.commands.register("debug.toggleReplIgnoreFocus", |workbench, _, window, cx| {
-            match workbench.panel_view_visible(DEBUG_PANEL_ID) {
-                true => workbench.close_panel_view(DEBUG_PANEL_ID, cx),
-                false => workbench.open_debug_console(false, window, cx),
-            }
-            Outcome::done()
-        });
-        self.commands.register("repl.action.filter", |workbench, _, window, cx| {
-            window.focus(&workbench.debug_console.filter_focus, cx);
-            Outcome::done()
-        });
-        self.commands.register("repl.action.find", |workbench, _, window, cx| {
-            workbench.open_repl_find(window, cx);
-            Outcome::done()
-        });
-        for id in ["repl.action.copyAll", "workbench.debug.action.copyAll"] {
-            self.commands.register(id, |workbench, _, _, cx| {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(workbench.repl_visible_content()));
-                Outcome::done()
-            });
-        }
-        self.commands.register("debug.replCopy", |workbench, args, window, cx| {
-            workbench.copy_repl_row(args, window, cx);
-            Outcome::done()
-        });
-        self.commands.register("debug.replPaste", |workbench, _, window, cx| {
-            let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()).filter(|text| !text.is_empty()) else { return Outcome::done() };
-            let value = format!("{}{pasted}", workbench.debug_console.input.value);
-            workbench.edit_debug_console_input(|input| input.set_value(value), cx);
-            window.focus(&workbench.debug_console.input_focus, cx);
-            Outcome::done()
-        });
-        // repl.ts `debug.collapseRepl`: the port's console rows do not expand, so only `view.focus()` is left.
-        self.commands.register("debug.collapseRepl", |workbench, _, window, cx| {
-            window.focus(&workbench.debug_console.input_focus, cx);
-            Outcome::done()
-        });
-        self.commands.register("repl.action.acceptInput", |workbench, _, window, cx| {
-            workbench.hide_repl_suggest();
-            let expression = std::mem::take(&mut workbench.debug_console.input).value;
-            if expression.trim().is_empty() {
-                return Outcome::done();
-            }
-            workbench.debug_console.history.add(&expression);
-            // Upstream stores in `saveState`; the port stores at once, as the app can exit without a shutdown phase.
-            let history = json!(workbench.debug_console.history.elements()).to_string();
-            workbench.workspace_storage.lock().unwrap().set(HISTORY_STORAGE_KEY, history);
-            workbench.evaluate_in_repl(expression, window, cx);
-            Outcome::done()
-        });
-    }
 
     /// repl.ts `navigateHistory`, through `history.showPrevious` and `history.showNext`.
     pub(super) fn walk_repl_history(&mut self, back: bool, cx: &mut Context<Self>) {
@@ -440,36 +204,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// `debugService.addReplExpression`: the input as an element, then the `repl` evaluation's result below it.
-    pub(crate) fn evaluate_in_repl(&mut self, expression: String, window: &mut Window, cx: &mut Context<Self>) {
-        let session_id = self.debug.focus.session.clone().unwrap_or_default();
-        let index = self.debug.repl.len();
-        self.debug.repl.push(ReplElement::Evaluation { session_id: session_id.clone(), input: expression.clone(), result: None });
-        cx.notify();
-        if self.debug.session(&session_id).is_none() {
-            return;
-        }
-        let reply = self.dap_request(&session_id, "evaluate", json!({ "expression": expression, "frameId": self.debug.focus.frame, "context": "repl" }));
-        cx.spawn_in(window, async move |this, cx| {
-            let mut result = match reply.await {
-                Ok(Ok(body)) => Variable::from_dap(&body),
-                Ok(Err(error)) => Variable { value: error["message"].as_str().unwrap_or_default().to_owned(), error: true, ..Variable::default() },
-                Err(_) => return,
-            };
-            // debugModel.ts `evaluateExpression` without `keepLazyVars`.
-            if result.is_lazy() {
-                super::debug_service::evaluate_lazy(&this, cx, &session_id, &mut result).await;
-            }
-            let _ = this.update_in(cx, |workbench, window, cx| {
-                if let Some(ReplElement::Evaluation { result: slot, .. }) = workbench.debug.repl.get_mut(index) {
-                    *slot = Some(result);
-                }
-                // repl.ts: evaluating may have side effects, so the variables and watches are fetched again.
-                workbench.refresh_focus(window, cx);
-            });
-        })
-        .detach();
-    }
 
     pub(super) fn edit_debug_console_input(&mut self, edit: impl FnOnce(&mut InputBox), cx: &mut Context<Self>) {
         let before = self.debug_console.input.len();
@@ -480,260 +214,15 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The console's body under the tab strip: the elements, then the input (repl.css).
-    pub(super) fn debug_console_body(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let font_size = 12.;
-        let line_height = (font_size * 1.4_f32).round();
-        let padding = if self.debug_console.find.open { FIND_PADDING } else { 0. };
-        self.text_selection.begin(REPL_TEXTS);
-        let mut rows = div().id("repl-tree").debug_selector(|| "repl-tree".into()).px(px(10.)).pt(px(4. + padding)).pb(px(4.)).flex().flex_col();
-        let shown = self.shown_repl_session();
-        let mut shown_elements = Vec::new();
-        for (index, element) in self.debug.repl.iter().enumerate() {
-            if Some(self.repl_owner(repl_element_session(element))) != shown || !self.repl_element_visible(element) {
-                continue;
-            }
-            shown_elements.push(element);
-            if self.repl_find_keeps(element) {
-                // `flex_none`: once the rows overflow, a shrinking row would stop at its `min_h` and a wrapped output
-                // would draw over the row below (issue #82).
-                rows = rows.child(self.repl_element(index, element, line_height, cx).flex_none().debug_selector(move || format!("repl-element-{index}")));
-            }
-        }
-        let list = self
-            .text_selection_root(REPL_TEXTS, self.scrollable("repl-tree", None, rows, cx).size_full(), cx)
-            .on_mouse_down(MouseButton::Left, cx.listener(|workbench, _, window, cx| window.focus(&workbench.debug_console.focus, cx)))
-            // repl.ts `tree.onMouseClick`: the input takes the focus unless the click selected text or find is open.
-            .on_mouse_up(MouseButton::Left, cx.listener(|workbench, _, window, cx| {
-                if workbench.text_selection.is_collapsed() && !workbench.debug_console.find.open {
-                    window.focus(&workbench.debug_console.input_focus, cx);
-                }
-            }));
-        let tree = div().relative().flex_1().min_h_0().child(list).children(self.repl_find_widget(&shown_elements, window, cx));
-        let focused = self.debug_console.input_focus.is_focused(window);
-        let prompt_color = self.color("debugConsoleInputIcon.foreground");
-        let input_height = line_height + 8.;
-        let input = div()
-            .relative()
-            .flex_none()
-            .h(px(input_height))
-            .flex()
-            .items_center()
-            .border_t_1()
-            .border_color(self.color("panel.border"))
-            .on_mouse_down(MouseButton::Left, cx.listener(|workbench, _, window, cx| window.focus(&workbench.debug_console.input_focus, cx)))
-            .child(self.icon("chevron-right", 20., 16., prompt_color))
-            .child(div().flex_1().h(px(line_height)).flex().child(self.input_text(InputId::DebugConsole, InputLook { password: false, placeholder: None, focused }, cx)))
-            // The chevron is 20px wide.
-            .children(self.repl_suggest_widget(20., input_height, window, cx));
-        let console = div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .track_focus(&self.debug_console.focus)
-            .font_family("Menlo")
-            .text_size(px(font_size))
-            .line_height(px(line_height))
-            .child(tree)
-            .child(input);
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .children((!self.view_filter_in_header(REPL_VIEW_ID)).then(|| self.debug_console_filter_box(window, cx)))
-            .child(console)
-    }
 
-    /// debugANSIHandling.ts `handleANSIOutput` with repl.css's `code-*` rules; the theme's ANSI colors keep a
-    /// contrast ratio of 4 against the panel, as its theming participant does.
-    fn ansi_output(&self, value: &str) -> (String, Vec<(std::ops::Range<usize>, gpui::HighlightStyle)>) {
-        let palette = crate::terminal::colors::TerminalColors::new(&self.theme).palette;
-        let background = self.color("panel.background");
-        let resolve = |color: AnsiColor| -> gpui::Hsla {
-            match color {
-                AnsiColor::Rgb(r, g, b) => gpui::Rgba { r: r as f32 / 255., g: g as f32 / 255., b: b as f32 / 255., a: 1. }.into(),
-                AnsiColor::Theme(index) => crate::terminal::colors::ensure_contrast_ratio(background, palette[index], 4.).unwrap_or(palette[index]).into(),
-            }
-        };
-        let mut text = String::new();
-        let mut highlights = Vec::new();
-        for (run, style) in crate::debug::ansi::parse(value, Some(crate::debug::ansi::MAX_LINE_RENDER_LENGTH)) {
-            let start = text.len();
-            text.push_str(&run);
-            let highlight = gpui::HighlightStyle {
-                color: style.foreground.map(resolve),
-                background_color: style.background.map(resolve),
-                font_weight: style.bold.then_some(gpui::FontWeight::BOLD),
-                font_style: style.italic.then_some(gpui::FontStyle::Italic),
-                underline: style.underline.then(|| gpui::UnderlineStyle { thickness: px(1.), color: style.underline_color.map(resolve), wavy: false }),
-                strikethrough: style.strike_through.then(|| gpui::StrikethroughStyle { thickness: px(1.), color: None }),
-                fade_out: if style.hidden { Some(1.) } else { style.dim.then_some(0.6) },
-            };
-            if highlight != gpui::HighlightStyle::default() {
-                highlights.push((start..text.len(), highlight));
-            }
-        }
-        (text, highlights)
-    }
 
-    fn repl_element(&self, index: usize, element: &ReplElement, line_height: f32, cx: &mut Context<Self>) -> Div {
-        let severity_color = |severity: Severity| match severity {
-            Severity::Warning => self.color("debugConsole.warningForeground"),
-            Severity::Error => self.color("debugConsole.errorForeground"),
-            Severity::Info => self.color("debugConsole.infoForeground"),
-            Severity::Ignore => self.foreground_or("foreground"),
-        };
-        match element {
-            ReplElement::Output { value, severity, source, count, .. } => {
-                let (text, highlights) = self.ansi_output(value.strip_suffix('\n').unwrap_or(value));
-                let mut row = self.repl_menu_row(index, false, cx).flex().items_start().min_h(px(line_height));
-                if *count > 1 {
-                    row = row.child(div().flex_none().mr(px(6.)).px(px(4.)).rounded(px(8.)).bg(self.color("badge.background")).text_color(self.color("badge.foreground")).child(count.to_string()));
-                }
-                let text = SharedString::from(text);
-                let styled = StyledText::new(text.clone()).with_highlights(highlights);
-                let selection = self.selectable_text(REPL_TEXTS, styled.layout(), text, "\n");
-                row = row.child(div().relative().flex_1().min_w_0().text_color(severity_color(*severity)).whitespace_normal().child(selection).child(styled));
-                if let Some((path, line)) = source {
-                    let name = path.rsplit('/').next().unwrap_or_default().to_owned();
-                    let (path, line) = (std::path::PathBuf::from(path), *line as usize);
-                    row = row.child(
-                        div()
-                            .id(("repl-source", index))
-                            .flex_none()
-                            .ml(px(8.))
-                            .text_color(self.color("debugConsole.sourceForeground"))
-                            .cursor_pointer()
-                            .hover(|source| source.underline())
-                            .child(format!("{name}:{line}"))
-                            .on_click(cx.listener(move |workbench, _: &ClickEvent, window, cx| {
-                                // replOutputElementRenderer's `e.stopPropagation()`: the input does not take the focus back.
-                                cx.stop_propagation();
-                                workbench.open_file(path.clone(), true, window, cx);
-                                workbench.select_range(&path, crate::anything_quick_access::TextRange { start_line_number: line, start_column: 1, end_line_number: line, end_column: 1 }, cx);
-                            })),
-                    );
-                }
-                row
-            }
-            ReplElement::Variable { variable, severity, .. } => {
-                let mut label = self.expression_label_in(variable, &self.repl_find_name_highlights(variable), None, Some(REPL_TEXTS));
-                if variable.name.is_empty() {
-                    label = label.text_color(severity_color(*severity));
-                }
-                self.repl_menu_row(index, false, cx).flex().min_h(px(line_height)).child(self.icon(if variable.has_children() { "chevron-right" } else { "blank" }, 16., 16., self.foreground_or("icon.foreground"))).child(label)
-            }
-            ReplElement::Evaluation { input, result, .. } => {
-                let icon = self.foreground_or("icon.foreground");
-                let input = crate::debug::ansi::truncate_long_lines(input, crate::debug::ansi::MAX_LINE_RENDER_LENGTH);
-                let styled = self.repl_input_label(&input);
-                let selection = self.selectable_text(REPL_TEXTS, styled.layout(), input.into_owned().into(), "\n");
-                let input_row = self.repl_menu_row(index, false, cx).flex().items_center().min_h(px(line_height)).child(self.icon("arrow-small-right", 16., 16., icon)).child(div().relative().child(selection).child(styled));
-                let mut rows = div().flex().flex_col().child(input_row);
-                if let Some(result) = result {
-                    let shown = Variable { name: String::new(), ..result.clone() };
-                    rows = rows.child(self.repl_menu_row(index, true, cx).flex().items_center().min_h(px(line_height)).child(self.icon("chevron-left", 16., 16., icon)).child(self.expression_label_in(&shown, &[], None, Some(REPL_TEXTS))));
-                }
-                rows
-            }
-        }
-    }
 
-    /// A tree row whose context menu is `MenuId.DebugConsoleContext`, its commands given the element's index and whether
-    /// the row is an evaluation's result, as `getActionsContext` gives them the element.
-    fn repl_menu_row(&self, index: usize, result: bool, cx: &mut Context<Self>) -> Div {
-        div().on_mouse_down(MouseButton::Right, cx.listener(move |workbench, event: &MouseDownEvent, window, cx| {
-            let context = workbench.key_context(window);
-            workbench.show_context_menu(crate::menus::MenuId::DebugConsoleContext, &context, Bounds::new(event.position, Default::default()), vec![json!(index), json!(result)], window, cx);
-        }))
-    }
 
-    /// The row's `IReplElement.toString()`, and for an evaluation's result the expression it evaluated.
-    fn repl_row_text(&self, index: usize, result: bool) -> Option<(String, Option<&str>)> {
-        match self.debug.repl.get(index)? {
-            ReplElement::Output { value, count, .. } => Some((repl_output_text(value, *count), None)),
-            ReplElement::Variable { variable, .. } => Some((variable_text(variable), None)),
-            ReplElement::Evaluation { input, result: Some(evaluated), .. } if result => Some((evaluated.value.clone(), Some(input))),
-            ReplElement::Evaluation { input, .. } => Some((input.clone(), None)),
-        }
-    }
 
-    /// repl.ts `getVisibleContent`: the shown elements' text, each trimmed at its end, one per line.
-    fn repl_visible_content(&self) -> String {
-        let mut content = String::new();
-        let mut push = |text: &str| {
-            content.push_str(text.trim_end());
-            content.push('\n');
-        };
-        for element in self.shown_repl_elements() {
-            if !self.repl_element_visible(element) || !self.repl_find_keeps(element) {
-                continue;
-            }
-            match element {
-                ReplElement::Output { value, count, .. } => push(&repl_output_text(value, *count)),
-                ReplElement::Variable { variable, .. } => push(&variable_text(variable)),
-                ReplElement::Evaluation { input, result, .. } => {
-                    push(input);
-                    if let Some(result) = result {
-                        push(&result.value);
-                    }
-                }
-            }
-        }
-        content
-    }
 
-    /// repl.ts `debug.replCopy`: the selected text, else the row's; an evaluation's result is evaluated again with
-    /// the `clipboard` context when the adapter `supportsClipboardContext` (`tryEvaluateAndCopy`).
-    fn copy_repl_row(&mut self, args: Vec<Value>, window: &mut Window, cx: &mut Context<Self>) {
-        let selected = self.text_selection.to_text();
-        if !selected.is_empty() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(selected));
-            return;
-        }
-        let (Some(index), result) = (args.first().and_then(Value::as_u64), args.get(1) == Some(&json!(true))) else { return };
-        let Some((text, expression)) = self.repl_row_text(index as usize, result) else { return };
-        let text = strip_ansi(&text);
-        let expression = expression.map(str::to_owned);
-        let session_id = self.debug.focus.session.clone();
-        let supported = session_id.as_deref().and_then(|id| self.debug.session(id)).is_some_and(|session| session.capabilities["supportsClipboardContext"] == true);
-        let (Some(expression), Some(session_id), Some(frame), true) = (expression, session_id, self.debug.focus.frame, supported) else {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-            return;
-        };
-        let reply = self.dap_request(&session_id, "evaluate", json!({ "expression": expression, "frameId": frame, "context": "clipboard" }));
-        cx.spawn_in(window, async move |_, cx| {
-            let copied = match reply.await {
-                Ok(Ok(body)) => body["result"].as_str().map_or(text, str::to_owned),
-                _ => text,
-            };
-            cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied))).ok();
-        })
-        .detach();
-    }
 }
 
-/// debugModel.ts `Variable.toString`: `name: value`, the value alone without a name.
-fn variable_text(variable: &Variable) -> String {
-    match variable.name.is_empty() {
-        true => variable.value.clone(),
-        false => format!("{}: {}", variable.name, variable.value),
-    }
-}
 
-/// replModel.ts `SimpleReplElement.toString`: the value once per time it was output in a row.
-fn repl_output_text(value: &str, count: u32) -> String {
-    let mut text = value.to_owned();
-    for _ in 1..count {
-        if !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str(value);
-    }
-    text
-}
 
 pub(super) fn repl_element_session(element: &ReplElement) -> &str {
     match element {
@@ -741,21 +230,6 @@ pub(super) fn repl_element_session(element: &ReplElement) -> &str {
     }
 }
 
-/// `ReplFilter.filterQuery`: comma separated terms outside globs, `!` excludes, a leading `\\` escapes either.
-fn parse_repl_filter(query: &str) -> Vec<(bool, String)> {
-    let mut terms = Vec::new();
-    for term in files::glob::split_glob_aware(query.trim(), ',') {
-        let term = term.trim();
-        if let Some(escaped) = term.strip_prefix('\\') {
-            terms.push((false, escaped.to_owned()));
-        } else if let Some(excluded) = term.strip_prefix('!') {
-            terms.push((true, excluded.to_owned()));
-        } else if !term.is_empty() {
-            terms.push((false, term.to_owned()));
-        }
-    }
-    terms
-}
 
 /// The text without its escape sequences, for views that draw no ANSI styles.
 pub(super) fn strip_ansi(text: &str) -> String {

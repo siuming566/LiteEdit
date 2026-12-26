@@ -26,7 +26,6 @@ mod tests;
 
 /// output.ts `OUTPUT_VIEW_ID`.
 pub const OUTPUT_VIEW_ID: &str = "workbench.panel.output";
-const SHOW_QUIETLY_STATUS_ID: &str = "status.view.showQuietly";
 /// findDecorations.ts `_FIND_MATCH_DECORATION`, the include pattern matches of the filter.
 pub(super) const FILTER_MATCH_DECORATION: &str = "findMatch";
 
@@ -102,40 +101,7 @@ impl Workbench {
         self.output_view_visible() && self.editors.id == PANEL_GROUP && self.editor_focus.is_focused(window)
     }
 
-    /// output.contribution.ts registers the Output view container in the panel.
-    pub(super) fn register_output_panel_view(&mut self) {
-        self.register_panel_view(PanelView {
-            id: OUTPUT_VIEW_ID,
-            view_id: OUTPUT_VIEW_ID,
-            title: "Output",
-            open: |workbench, window, cx| {
-                workbench.open_panel_view(OUTPUT_VIEW_ID, cx);
-                workbench.open_output_view(true, window, cx);
-            },
-            render: |workbench, window, cx| {
-                let filter = (!workbench.view_filter_in_header(OUTPUT_VIEW_ID)).then(|| workbench.output_filter_box(window, cx));
-                div().flex_1().min_h_0().flex().flex_col().children(filter).child(workbench.output_panel_body(window, cx)).into_any_element()
-            },
-            actions: |workbench, window, cx| workbench.output_title_actions(window, cx).into_any_element(),
-            visible: |_| true,
-            badge: |_| None,
-        });
-    }
 
-    /// `OutputViewPane`: the channel's read-only code editor; a press in it moves the focus from the editor groups.
-    fn output_panel_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        if self.output_editor().is_none() {
-            return div().flex_1();
-        }
-        let body = |workbench: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            let editor = workbench.editors.active().expect("the Output view's editor");
-            div().flex_1().min_h_0().flex().flex_col().child(workbench.text_area(editor, window, cx))
-        };
-        match self.editors.id == PANEL_GROUP {
-            true => body(self, window, cx),
-            false => self.swapped_group_body(PANEL_GROUP, body, window, cx),
-        }
-    }
 
     /// `viewsService.openView(OUTPUT_VIEW_ID, focus)`: shows the active channel (`OutputViewPane.showChannel`).
     pub(super) fn open_output_view(&mut self, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -195,39 +161,9 @@ impl Workbench {
         Some(TextDocument::from_text(OUTPUT_SCHEME, path, &text, "utf8".into(), Some(&language), &self.languages, &self.settings.lock().unwrap()))
     }
 
-    /// `MainThreadOutputService.$reveal`: with `workbench.view.showQuietly` on for the Output view and the view
-    /// hidden, the channel is not shown; a status bar entry offers it.
-    pub(crate) fn reveal_output_channel(&mut self, id: &str, preserve_focus: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(channel) = self.output.channel(id) else { return };
-        if !self.output_view_visible() && self.setting("workbench.view.showQuietly")[OUTPUT_VIEW_ID] == true {
-            let label = channel.label.clone();
-            self.show_output_channel_quietly(id, &label);
-            return;
-        }
-        self.show_output_channel(id, preserve_focus, window, cx);
-    }
 
     /// `_showChannelQuietly`: the prominent `$(output)` entry, at the right end before the notifications bell.
     // shortcut: the entry stays on the right when the bell is on the left; upgrade when status entries take a location.
-    fn show_output_channel_quietly(&mut self, id: &str, label: &str) {
-        let entry = StatusEntry {
-            entry_id: SHOW_QUIETLY_STATUS_ID.into(),
-            extension_id: None,
-            id: SHOW_QUIETLY_STATUS_ID.into(),
-            name: crate::nls::localize_key(Some("vs/workbench/api/browser/mainThreadOutputService#status.showOutput"), "Show Output").into_owned(),
-            text: "$(output)".into(),
-            tooltip: Some(serde_json::Value::String(crate::nls::localize_args("vs/workbench/api/browser/mainThreadOutputService#status.showOutputTooltip", "Show {0} Output Channel", &[label]))),
-            command: Some(json!(format!("workbench.action.output.show.{id}"))),
-            color: None,
-            background_color: None,
-            kind: Some("prominent"),
-            align_left: false,
-            priority: f64::NEG_INFINITY,
-            secondary: 0,
-            show_progress: false,
-        };
-        set_or_update_entry(&mut self.status_entries, entry);
-    }
 
     /// `viewsService.closeView(OUTPUT_VIEW_ID)`.
     pub(crate) fn close_output_view(&mut self, cx: &mut Context<Self>) {
@@ -331,109 +267,10 @@ impl Workbench {
         });
     }
 
-    /// The view's title actions in the panel title: the filter, the channel dropdown, Clear
-    /// Output, Toggle Auto Scrolling, the log level gear and More Actions... (output.contribution.ts `MenuId.ViewTitle` items).
-    pub(super) fn output_title_actions(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let channel = self.output.active_channel();
-        let label = channel.map(|channel| channel.label.clone()).unwrap_or_default();
-        let level_settable = channel.is_some_and(|channel| channel.log);
-        let scroll_icon = if self.output_view.scroll_lock { "unlock" } else { "lock" };
-        div()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .when(self.view_filter_in_header(OUTPUT_VIEW_ID), |actions| actions.child(self.output_filter_box(window, cx)))
-            .child(self.action_bar_item(OUTPUT_VIEW_ID, "channel", self.output_select_box(label, cx), cx))
-            .child(self.action_bar_item(OUTPUT_VIEW_ID, "clear", self.search_action("clear-all", "workbench.output.action.clearOutput", true, cx), cx))
-            .child(self.action_bar_item(OUTPUT_VIEW_ID, "scroll", self.search_action(scroll_icon, "workbench.output.action.toggleAutoScroll", true, cx), cx))
-            .when(level_settable, |actions| actions.child(self.action_bar_item(OUTPUT_VIEW_ID, "level", self.output_dropdown_action("gear", self.output_view.level_menu_bounds.clone(), Workbench::show_output_log_level_menu, cx), cx)))
-            .child(self.action_bar_item(OUTPUT_VIEW_ID, "more", self.output_more_actions(cx), cx))
-    }
 
-    /// The filter dropdown shows as checked while level or category filters hide lines.
-    fn output_filter_box(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        self.view_filter_box(
-            ViewFilter {
-                container: OUTPUT_VIEW_ID,
-                input: InputId::OutputFilter,
-                focused: self.output_view.filter_focus.is_focused(window),
-                placeholder: &crate::nls::localize_key(Some("vs/workbench/contrib/output/browser/outputView#outputView.filter.placeholder"), "Filter (e.g. text, !excludeText, text1,text2)"),
-                more_filters_checked: self.output.filters.more_filters(self.output.active.as_deref()),
-                badge: None,
-                menu_bounds: self.output_view.filter_menu_bounds.clone(),
-                show_menu: Some(Workbench::show_output_filter_menu),
-            },
-            cx,
-        )
-    }
 
-    /// selectBox.css `.monaco-select-box` in an action bar on macOS: 11px text, 24px high, 100px wide at least.
-    fn output_select_box(&self, label: String, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let bounds = self.output_view.channel_menu_bounds.clone();
-        let foreground = self.foreground_or("dropdown.foreground");
-        div()
-            .id("output-channel-select")
-            .relative()
-            .min_w(px(100.))
-            .h(px(24.))
-            .flex()
-            .items_center()
-            .pl(px(8.))
-            .pr(px(23.))
-            .border_1()
-            .rounded(px(4.))
-            .cursor_pointer()
-            .text_size(px(11.))
-            .whitespace_nowrap()
-            .bg(self.color("dropdown.background"))
-            .border_color(self.color("dropdown.border"))
-            .text_color(foreground)
-            .child(label)
-            .child(self.icon("chevron-down", 16., 16., foreground).absolute().right(px(4.)))
-            .child(bounds_tracker(bounds.clone()))
-            .on_mouse_down(MouseButton::Left, cx.listener({
-                let bounds = bounds.clone();
-                move |workbench, _: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    workbench.show_output_channel_menu(bounds.get(), window, cx);
-                }
-            }))
-            // Enter and Space on the focused item: gpui's keyboard click.
-            .on_click(cx.listener(move |workbench, event: &gpui::ClickEvent, window, cx| {
-                if event.is_keyboard() {
-                    workbench.show_output_channel_menu(bounds.get(), window, cx);
-                }
-            }))
-    }
 
-    /// A title action that opens a submenu below itself.
-    fn output_dropdown_action(&self, icon: &'static str, bounds: Rc<Cell<Bounds<Pixels>>>, show: fn(&mut Workbench, Bounds<Pixels>, &mut Window, &mut Context<Workbench>), cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let hover = self.color("toolbar.hoverBackground");
-        self.icon(icon, 22., 16., self.foreground_or("icon.foreground"))
-            .id(icon)
-            .relative()
-            .rounded(px(4.))
-            .cursor_pointer()
-            .hover(|action| action.bg(hover))
-            .child(bounds_tracker(bounds.clone()))
-            .on_mouse_down(MouseButton::Left, cx.listener({
-                let bounds = bounds.clone();
-                move |workbench, _: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    show(workbench, bounds.get(), window, cx);
-                }
-            }))
-            .on_click(cx.listener(move |workbench, event: &gpui::ClickEvent, window, cx| {
-                if event.is_keyboard() {
-                    show(workbench, bounds.get(), window, cx);
-                }
-            }))
-    }
 
-    fn output_more_actions(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let hover = super::hover::HoverContent::Text(crate::nls::localize_key(Some("vs/workbench/browser/parts/compositePart#viewsAndMoreActions"), "Views and More Actions...").into_owned());
-        self.output_dropdown_action("toolbar-more", self.output_view.more_menu_bounds.clone(), Workbench::show_output_more_menu, cx).child(self.hover_target("output-more-actions-hover", hover, super::hover::HoverOptions::action_item()))
-    }
 
     /// `OutputViewPane.onDidChangeContent`: the view follows the end of the text.
     fn reveal_output_end(&mut self) {

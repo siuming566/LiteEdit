@@ -140,28 +140,7 @@ impl Workbench {
         .detach();
     }
 
-    /// `SCMHistoryViewPane.refresh`: the graph reloads from the top and the Outdated badge goes.
-    pub(super) fn refresh_scm_graph(&mut self, cx: &mut Context<Self>) {
-        self.scm_graph.loaded_for = None;
-        self.scm_graph.outdated = false;
-        self.scm_graph.scroll.set_offset(gpui::point(px(0.), px(0.)));
-        self.update_scm_graph(cx);
-        cx.notify();
-    }
 
-    /// `$onDidChangeHistoryProviderHistoryItemRefs` (`historyItemRefChanges` of the graph's repository): the graph
-    /// refreshes; a silent change (auto fetch) while the list is scrolled down shows the Outdated badge instead.
-    pub(super) fn scm_history_item_refs_changed(&mut self, handle: u64, silent: bool, cx: &mut Context<Self>) {
-        if self.scm_graph.loaded_for.as_ref().map(|(loaded, _)| *loaded) != Some(handle) {
-            return;
-        }
-        if silent && self.scm_graph.scroll.offset().y != px(0.) {
-            self.scm_graph.outdated = true;
-            cx.notify();
-            return;
-        }
-        self.refresh_scm_graph(cx);
-    }
 
     /// scmHistoryViewPane.ts `renderHeaderTitle`: the Outdated badge after the title (scm.css
     /// `.scm-graph-view-badge`, a long `monaco-count-badge`).

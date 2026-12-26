@@ -29,17 +29,6 @@ pub enum ResultState {
 }
 
 impl ResultState {
-    pub fn from_value(value: &Value) -> Self {
-        match value.as_u64() {
-            Some(1) => ResultState::Queued,
-            Some(2) => ResultState::Running,
-            Some(3) => ResultState::Passed,
-            Some(4) => ResultState::Failed,
-            Some(5) => ResultState::Skipped,
-            Some(6) => ResultState::Errored,
-            _ => ResultState::Unset,
-        }
-    }
 
     pub fn to_value(self) -> u8 {
         self as u8
@@ -94,14 +83,6 @@ pub enum ExpandState {
 }
 
 impl ExpandState {
-    fn from_value(value: &Value) -> Self {
-        match value.as_u64() {
-            Some(1) => ExpandState::Expandable,
-            Some(2) => ExpandState::BusyExpanding,
-            Some(3) => ExpandState::Expanded,
-            _ => ExpandState::NotExpandable,
-        }
-    }
 }
 
 /// An `InternalTestItem`: the serialized `ITestItem` and its expand state.
@@ -189,79 +170,12 @@ pub struct TestCollection {
 }
 
 impl TestCollection {
-    /// `apply` of a published diff; answers the controller roots that can expand, which treeProjection.ts `storeItem`
-    /// expands at once (depth 0); deeper items, a single root's children included, resolve only when expanded.
-    pub fn apply(&mut self, diff: &[Value]) -> Vec<String> {
-        let mut expandable_roots = Vec::new();
-        for op in diff {
-            match op["op"].as_u64() {
-                Some(0) => {
-                    let id = op["item"]["item"]["extId"].as_str().unwrap_or_default().to_owned();
-                    let item = TestItem { id: id.clone(), expand: ExpandState::from_value(&op["item"]["expand"]), item: op["item"]["item"].clone() };
-                    let parent = parent_id(&id);
-                    match parent {
-                        Some(parent) => self.children.entry(parent.to_owned()).or_default().push(id.clone()),
-                        None => self.roots.push(id.clone()),
-                    }
-                    if item.expand == ExpandState::Expandable && parent.is_none() {
-                        expandable_roots.push(id.clone());
-                    }
-                    self.items.insert(id, item);
-                }
-                Some(1) => {
-                    let patch = &op["item"];
-                    let Some(item) = self.items.get_mut(patch["extId"].as_str().unwrap_or_default()) else { continue };
-                    if !patch["expand"].is_null() {
-                        item.expand = ExpandState::from_value(&patch["expand"]);
-                        // `canResolveChildren` set after the add arrives as an update.
-                        if item.expand == ExpandState::Expandable && parent_id(&item.id).is_none() {
-                            expandable_roots.push(item.id.clone());
-                        }
-                    }
-                    if let (Some(fields), Some(target)) = (patch["item"].as_object(), item.item.as_object_mut()) {
-                        for (key, value) in fields {
-                            target.insert(key.clone(), value.clone());
-                        }
-                    }
-                }
-                Some(3) => self.remove(op["itemId"].as_str().unwrap_or_default()),
-                Some(4) => self.pending_hosts += op["amount"].as_i64().unwrap_or_default(),
-                _ => {}
-            }
-        }
-        let items = &self.items;
-        for children in self.children.values_mut().chain([&mut self.roots]) {
-            sort_tests(children, items);
-        }
-        expandable_roots
-    }
 
-    fn remove(&mut self, id: &str) {
-        for child in self.children.remove(id).unwrap_or_default() {
-            self.remove(&child);
-        }
-        self.items.remove(id);
-        self.roots.retain(|root| root != id);
-        if let Some(siblings) = parent_id(id).and_then(|parent| self.children.get_mut(parent)) {
-            siblings.retain(|sibling| sibling != id);
-        }
-    }
 
     pub fn children_of(&self, id: &str) -> &[String] {
         self.children.get(id).map_or(&[], Vec::as_slice)
     }
 
-    /// `getReviverDiff`: every item as an Add, parents first, for a host that subscribes.
-    pub fn reviver_diff(&self) -> Vec<Value> {
-        let mut diff = Vec::new();
-        let mut queue: Vec<&String> = self.roots.iter().collect();
-        while let Some(id) = queue.pop() {
-            let item = &self.items[id];
-            diff.push(json!({ "op": 0, "item": { "expand": item.expand as u8, "item": item.item } }));
-            queue.extend(self.children_of(id));
-        }
-        diff
-    }
 
     /// The tests of a file whose range is known, with their 1-based start line.
     pub fn tests_in_file<'a>(&'a self, path: &'a str) -> impl Iterator<Item = &'a TestItem> {
@@ -288,39 +202,7 @@ pub struct Profile {
 }
 
 impl Profile {
-    pub fn from_value(value: &Value) -> Self {
-        Profile {
-            controller_id: value["controllerId"].as_str().unwrap_or_default().to_owned(),
-            profile_id: value["profileId"].as_i64().unwrap_or_default(),
-            label: value["label"].as_str().unwrap_or_default().to_owned(),
-            group: value["group"].as_u64().unwrap_or_default(),
-            is_default: value["isDefault"] == true,
-            tag: value["tag"].as_str().map(str::to_owned),
-            supports_continuous_run: value["supportsContinuousRun"] == true,
-            has_configuration_handler: value["hasConfigurationHandler"] == true,
-        }
-    }
 
-    pub fn update(&mut self, patch: &Value) {
-        if let Some(label) = patch["label"].as_str() {
-            self.label = label.to_owned();
-        }
-        if let Some(group) = patch["group"].as_u64() {
-            self.group = group;
-        }
-        if let Some(is_default) = patch["isDefault"].as_bool() {
-            self.is_default = is_default;
-        }
-        if let Some(supports) = patch["supportsContinuousRun"].as_bool() {
-            self.supports_continuous_run = supports;
-        }
-        if let Some(configurable) = patch["hasConfigurationHandler"].as_bool() {
-            self.has_configuration_handler = configurable;
-        }
-        if patch.get("tag").is_some() {
-            self.tag = patch["tag"].as_str().map(str::to_owned);
-        }
-    }
 
     /// testProfileService.ts `canUseProfileWithTest`: an untagged profile, or one whose tag the test has.
     pub fn can_run(&self, test: &TestItem) -> bool {
@@ -406,40 +288,11 @@ impl TestResult {
         }
     }
 
-    pub fn add_task(&mut self, task: &Value) {
-        self.tasks.push(RunTask {
-            id: task["id"].as_str().unwrap_or_default().to_owned(),
-            name: task["name"].as_str().unwrap_or_default().to_owned(),
-            controller_id: task["ctrlId"].as_str().unwrap_or_default().to_owned(),
-            running: task["running"] != false,
-            output: String::new(),
-            coverage: None,
-        });
-        for item in self.items.values_mut() {
-            item.tasks.push(TaskState::default());
-        }
-    }
 
     fn task_index(&self, task_id: &str) -> Option<usize> {
         self.tasks.iter().position(|task| task.id == task_id)
     }
 
-    /// `addTestChainToRun`: the chain from a root (or a known test) down to the test.
-    pub fn add_chain(&mut self, chain: &[Value]) {
-        let mut parent: Option<String> = None;
-        for item in chain {
-            let id = item["extId"].as_str().unwrap_or_default().to_owned();
-            if !self.items.contains_key(&id) {
-                let tasks = vec![TaskState::default(); self.tasks.len()];
-                self.items.insert(id.clone(), ResultItem { item: item.clone(), expand: 0, parent: parent.clone(), children: Vec::new(), tasks, own_state: ResultState::Unset, own_duration: None, retired: false });
-                match &parent {
-                    Some(parent) => self.items.get_mut(parent).expect("added before its children").children.push(id.clone()),
-                    None => self.roots.push(id.clone()),
-                }
-            }
-            parent = Some(id);
-        }
-    }
 
     /// `updateState`: a terminal state never goes back to a lower terminal or a non-terminal one.
     pub fn update_state(&mut self, test_id: &str, task_id: &str, state: ResultState, duration: Option<f64>) {
@@ -458,22 +311,7 @@ impl TestResult {
         item.own_state = item.tasks.iter().fold(ResultState::Unset, |max, task| max.max(task.state));
     }
 
-    pub fn append_message(&mut self, test_id: &str, task_id: &str, message: Value) {
-        let Some(index) = self.task_index(task_id) else { return };
-        if let Some(item) = self.items.get_mut(test_id) {
-            item.tasks[index].messages.push(message);
-        }
-    }
 
-    /// `appendOutput`: the task's output, and an output message on the test that wrote it.
-    pub fn append_output(&mut self, task_id: &str, output: &str, location: Option<Value>, test_id: Option<&str>) {
-        let Some(index) = self.task_index(task_id) else { return };
-        let task = &mut self.tasks[index];
-        let offset = task.output.len();
-        task.output.push_str(output);
-        let Some(item) = test_id.and_then(|id| self.items.get_mut(id)) else { return };
-        item.tasks[index].messages.push(json!({ "type": 1, "message": output, "offset": offset, "length": output.len(), "location": location }));
-    }
 
     /// `markTaskComplete`: queued and running tests of the task are skipped.
     pub fn mark_task_complete(&mut self, task_id: &str) {
@@ -493,14 +331,6 @@ impl TestResult {
         self.completed_at = Some(now);
     }
 
-    /// testResult.ts `markRetired`: the tests under `test_ids`, or all of them.
-    pub fn mark_retired(&mut self, test_ids: Option<&[String]>) {
-        for (id, item) in &mut self.items {
-            if test_ids.is_none_or(|ids| ids.iter().any(|retired| id == retired || id.starts_with(&format!("{retired}\0")))) {
-                item.retired = true;
-            }
-        }
-    }
 
     /// getComputedState.ts: the item's own state raised by its children's.
     pub fn computed_state(&self, id: &str) -> ResultState {

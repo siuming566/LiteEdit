@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 
 use super::Workbench;
 use super::output_view::OUTPUT_VIEW_ID;
-use super::task_service::TASKS_OUTPUT_CHANNEL_ID;
 use crate::commands::Outcome;
 use crate::input_box::InputBox;
 use crate::main_thread_quick_open::Owner;
@@ -107,7 +106,6 @@ impl Workbench {
         // outputServices.ts `outputLocation` under windowLogsPath; task.contribution.ts registers the Tasks channel in it.
         let output_location = file.parent().expect("a window logs folder").join(format!("output_{}", exthost::utc::logs_folder_name(std::time::SystemTime::now())));
         self.output.register_window_log(file);
-        self.output.register_channel(OutputChannel::new(TASKS_OUTPUT_CHANNEL_ID.into(), crate::nls::localize_key(Some("vs/workbench/contrib/tasks/browser/task.contribution#tasks"), "Tasks").into_owned(), output_location.join("tasks.log"), false));
         self.sync_output_channel_commands();
     }
 

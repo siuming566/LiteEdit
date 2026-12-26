@@ -152,17 +152,6 @@ impl Workbench {
         self.schedule_notebook_variables_update(cx);
     }
 
-    /// `handleExecutionStateChange`: an execution that starts or runs cancels the pending requests, one that ends
-    /// asks again; `handleVariablesChanged` asks again too.
-    pub(super) fn notebook_variables_changed(&mut self, key: &str, ended: bool, cx: &mut Context<Self>) {
-        if self.notebook_variables.notebook.as_deref() != Some(key) {
-            return;
-        }
-        self.notebook_variables.generation += 1;
-        if ended {
-            self.schedule_notebook_variables_update(cx);
-        }
-    }
 
     /// `updateScheduler`: 100ms later `tree.updateChildren()` asks again for the root and every expanded element.
     fn schedule_notebook_variables_update(&mut self, cx: &mut Context<Self>) {

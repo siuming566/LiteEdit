@@ -354,7 +354,6 @@ impl Workbench {
                 return cx.notify();
             }
             IconTarget::Profile(id) => id,
-            IconTarget::Terminal(_) | IconTarget::AppearanceEditor => unreachable!("select_icon sets a terminal's icon"),
         };
         if self.user_data_profiles.state.is_none() {
             return;

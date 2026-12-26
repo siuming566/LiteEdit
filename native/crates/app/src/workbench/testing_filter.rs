@@ -40,7 +40,6 @@ const TERMS: [(&str, FilterDescription); 5] = [
 ];
 
 static TAG_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!?@([^ ,:]+)").unwrap());
-static EXTRA_WHITESPACE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s\s+").unwrap());
 
 /// The filter box with its history and the parsed `TestExplorerFilterState`.
 pub struct TestingFilter {
@@ -153,15 +152,6 @@ impl FilterState {
         self.terms.contains(term)
     }
 
-    /// `toggleFilteringFor`: the text with the term appended, or with its first occurrence taken out.
-    fn toggled_text(&self, term: &str) -> String {
-        let text = self.text.trim();
-        match self.is_filtering_for(term) {
-            false if text.is_empty() => term.to_owned(),
-            false => format!("{text} {term}"),
-            true => EXTRA_WHITESPACE_RE.replace_all(&text.replacen(term, "", 1), " ").trim().to_owned(),
-        }
-    }
 }
 
 /// testingExplorerView.ts `FilterResult`, ordered so the lowest of the filters wins.
@@ -373,23 +363,6 @@ impl Workbench {
         filter.state.set_text(&last);
     }
 
-    pub(super) fn register_testing_filter_commands(&mut self) {
-        for (term, _) in TERMS {
-            self.commands.register(format!("testing.filters.toggle{term}"), move |workbench, _, window, cx| {
-                let text = workbench.testing_view.filter.state.toggled_text(term);
-                workbench.edit_testing_filter(|input| input.set_value(text), window, cx);
-                workbench.apply_testing_filter(cx);
-                Outcome::done()
-            });
-        }
-        self.commands.register("testing.filters.toggleFuzzy", |workbench, _, _, cx| {
-            let filter = &mut workbench.testing_view.filter;
-            filter.state.fuzzy = !filter.state.fuzzy;
-            workbench.profile_storage.lock().unwrap().set(FUZZY_KEY, filter.state.fuzzy.to_string());
-            workbench.testing_filter_changed(cx);
-            Outcome::done()
-        });
-    }
 
     /// `onInputDidChange` after the 400 ms `Delayer`: the input's value goes into the history and applies.
     pub(super) fn edit_testing_filter(&mut self, edit: impl FnOnce(&mut InputBox), window: &mut Window, cx: &mut Context<Self>) {

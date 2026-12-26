@@ -96,25 +96,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// `extension.open` for an id not installed and not in a view: the gallery entry first.
-    pub(super) fn open_gallery_extension_editor(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let stores = self.stores.clone();
-        let fetch = cx.background_executor().spawn(async move {
-            let info = exthost::stores::ExtensionInfo { id, uuid: None, version: None, pre_release: false };
-            stores.get_extensions(&[info], false)
-        });
-        cx.spawn_in(window, async move |workbench, cx| {
-            let Ok(found) = fetch.await else { return };
-            let _ = workbench.update_in(cx, |workbench, window, cx| {
-                let Some(gallery) = found.into_iter().next() else { return };
-                let local = workbench.local_extensions();
-                let extension = Extension { local: None, gallery: Some(gallery.clone()), state: crate::extensions_model::ExtensionState::Uninstalled, enablement: crate::extension_enablement::EnablementState::EnabledGlobally, running: false, restart_required: false };
-                let extension = local.into_iter().find(|local| local.identifier().id.eq_ignore_ascii_case(&gallery.id)).map(|local| Extension { gallery: Some(gallery), ..local }).unwrap_or(extension);
-                workbench.open_extension_editor(extension, false, window, cx);
-            });
-        })
-        .detach();
-    }
 
     /// The editor's extension as the workbench now knows it.
     fn editor_extension(&self, editor: &ExtensionEditor) -> Option<Extension> {

@@ -19,8 +19,6 @@ pub(super) enum EdgeTarget {
     /// The diff overview ruler of this group, which hands the press to the modified editor's scrollbar.
     DiffOverview(u32),
     List(ListId),
-    /// The xterm scrollbar of this terminal.
-    Terminal(u32),
 }
 
 /// A vertical track at the window's right card margin when it last painted, the hitbox a press at its right edge must
@@ -103,7 +101,6 @@ impl Workbench {
         match target {
             EdgeTarget::Editor(_) | EdgeTarget::DiffOverview(_) => self.set_editor_edge_hover(hovered, cx),
             EdgeTarget::List(list) => self.set_list_edge_hover(list, hovered, cx),
-            EdgeTarget::Terminal(id) => self.set_terminal_edge_hover(id, hovered, cx),
         }
     }
 
@@ -123,7 +120,6 @@ impl Workbench {
                 let scroll_by_page = self.setting("workbench.list.scrollByPage") == json!(true);
                 self.press_list_scrollbar(list, Axis::Vertical, bar, offset, f32::from(y), scroll_by_page, cx);
             }
-            EdgeTarget::Terminal(id) => self.press_terminal_scrollbar(id, offset, f32::from(y), cx),
         }
     }
 }

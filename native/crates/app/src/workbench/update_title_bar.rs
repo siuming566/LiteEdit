@@ -51,26 +51,6 @@ enum Look {
 }
 
 impl Workbench {
-    /// `UpdateTitleBarContribution.onStateChange`, after the update state changed. With `update.titleBar` off the
-    /// context still follows the state, so turning the setting on shows the entry the state asks for.
-    pub(super) fn update_title_bar_state_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let actionable = is_actionable(&self.update_state);
-        let tooltip_visible = self.update_tooltip_visible();
-        if tooltip_visible || !window.is_window_active() {
-            self.update_title_bar.context = tooltip_visible || actionable;
-            return;
-        }
-        let show_tooltip = matches!(self.update_state, State::Idle { error: Some(_), .. }) && self.setting("update.titleBar") != json!(false);
-        self.update_title_bar.context = show_tooltip
-            || match &self.update_state {
-                State::Downloading { explicit, .. } => *explicit,
-                State::Restarting { .. } => true,
-                state => is_actionable(state),
-            };
-        if show_tooltip {
-            self.show_update_tooltip(false, window, cx);
-        }
-    }
 
     /// `UpdateTitleBarEditorVisibleContext`: the setting, the context, and neither Zen Mode nor a debug session.
     pub(super) fn update_title_bar_entry_visible(&self) -> bool {

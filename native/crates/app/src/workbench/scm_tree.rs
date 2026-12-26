@@ -37,24 +37,6 @@ pub(super) struct ScmViewMode {
 }
 
 impl Workbench {
-    pub(super) fn register_scm_view_mode_commands(&mut self) {
-        for (ids, mode) in [(["workbench.scm.action.setListViewMode", "workbench.scm.action.setListViewModeNavigation"], "list"), (["workbench.scm.action.setTreeViewMode", "workbench.scm.action.setTreeViewModeNavigation"], "tree")] {
-            for id in ids {
-                self.commands.register(id, move |workbench, _, _, cx| {
-                    workbench.workspace_storage.lock().unwrap().set(VIEW_MODE_KEY, mode.to_string());
-                    cx.notify();
-                    Outcome::done()
-                });
-            }
-        }
-        for (id, key) in [("workbench.scm.action.setSortKey.name", "name"), ("workbench.scm.action.setSortKey.path", "path"), ("workbench.scm.action.setSortKey.status", "status")] {
-            self.commands.register(id, move |workbench, _, _, cx| {
-                workbench.workspace_storage.lock().unwrap().set(VIEW_SORT_KEY, key.to_string());
-                cx.notify();
-                Outcome::done()
-            });
-        }
-    }
 
     /// `ResourceRenderer` of a folder node: twistie, folder icon, the compressed label and `MenuId.SCMResourceFolderContext`
     /// inline on hover and as its context menu, run with the folder's resources (`RepositoryPaneActionRunner`).

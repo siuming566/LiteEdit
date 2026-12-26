@@ -24,7 +24,6 @@ mod history_actions;
 mod configuration_resolver;
 mod context_menu;
 mod menu_hide;
-mod appearance_customization;
 pub mod custom_editors;
 mod call_stack_menu;
 mod variable_menu;
@@ -42,7 +41,6 @@ mod debug_toolbar;
 mod debug_visualizers;
 mod debug_dynamic;
 pub(crate) mod debug_service;
-pub(crate) mod debug_task_runner;
 mod debug_view;
 mod disassembly_view;
 mod testing_continuous;
@@ -179,15 +177,7 @@ pub mod output_actions;
 mod output_view;
 mod view_filter;
 mod preferences;
-pub(crate) mod terminal_view;
 pub(crate) mod opener;
-mod terminal_host;
-pub(crate) mod terminal_editor;
-mod external_terminal;
-mod terminal_contrib;
-mod terminal_find;
-mod terminal_links;
-mod terminal_suggest;
 mod editor_navigation;
 mod editor_moves;
 #[cfg(test)]
@@ -195,21 +185,7 @@ mod command_coverage;
 #[cfg(test)]
 mod context_key_coverage;
 mod editor_quick_access;
-mod terminal_quick_access;
-mod terminal_history;
-mod terminal_decorations;
-mod terminal_environment;
-mod terminal_notifications;
-mod terminal_initial_hint;
-mod terminal_quick_fix;
-mod terminal_resize_overlay;
 mod output_compound;
-mod terminal_scrollbar;
-mod terminal_sticky_scroll;
-mod task_configure;
-pub mod task_matcher_prompt;
-pub mod task_quick_pick;
-pub(crate) mod task_service;
 pub mod quick_access;
 mod quick_open;
 mod readonly;
@@ -416,9 +392,6 @@ pub struct Workbench {
     pub(crate) extension_host_stopped: Option<u32>,
     /// The recent crashes of the window's extension hosts, which limit the automatic restarts.
     extension_host_crashes: extension_host_restart::CrashTracker,
-    /// How `open_window` runs this window's hosts; `None` in a workbench a test builds, whose restart starts no host.
-    #[cfg(test)]
-    pub(crate) host_launch: Option<crate::extension_host_start::HostLaunch>,
     /// extensionsProposedApi.ts of this window, for the extensions a host restart scans again.
     pub proposed_api: exthost::proposed_api::ProposedApi,
     proxy_auth: proxy_auth::ProxyAuth,
@@ -453,8 +426,6 @@ pub struct Workbench {
     context_keys: HashMap<String, Value>,
     pub output: crate::output::Output,
     output_view: output_view::OutputView,
-    terminal_view: terminal_view::TerminalView,
-    tasks: task_service::TaskService,
     /// The status bar message and the task that hides it.
     status_message: Option<(String, Task<()>)>,
     scrollbars: editor_view::Scrollbars,
@@ -655,7 +626,6 @@ pub struct Workbench {
     pub(crate) user_data_profiles: user_data_profile::UserDataProfiles,
     icon_select: icon_select_box::IconSelect,
     /// The terminal Edit Tab... Appearance editor modal (`workbench/browser/appearanceCustomization`).
-    pub(super) appearance_editor: appearance_customization::AppearanceEditor,
     part_grid: part_grid::PartGrid,
     part_views: HashMap<part_view::CachedPart, gpui::Entity<part_view::PartView>>,
     /// What each part last drew of the active editor (`part_view::notify_active_editor_parts`).
@@ -813,7 +783,6 @@ impl Render for Workbench {
             .children(self.banner_part(window, cx))
             .child(self.middle_section(viewport, window, cx))
             .children(status_bar);
-        self.cancel_hidden_panel_selection();
         let modal_editor = self.modal_group_widget(window, cx);
         let profile_icon_picker = self.profile_icon_picker(window, cx);
         // The overlays show in the active window of the workbench, this one unless an editor window is.
@@ -863,7 +832,6 @@ impl Render for Workbench {
                 workbench.repeat_modifiers_changed(event.modifiers);
                 workbench.keybindings_editor_modifiers_changed(event.modifiers, window, cx);
                 workbench.hover_modifiers_changed(event.modifiers.alt, cx);
-                workbench.terminal_link_modifiers_changed(event.modifiers, cx);
                 workbench.menubar_modifiers_changed(event.modifiers, window, cx);
                 workbench.dialog_modifiers_changed(event.modifiers, cx);
                 // The debug toolbar's items swap to their alt commands while Alt is held.
@@ -878,7 +846,6 @@ impl Render for Workbench {
             .child(self.aria_live_region())
             .capture_any_mouse_down(cx.listener(|workbench, event: &gpui::MouseDownEvent, window, cx| {
                 workbench.cancel_keybinding_repeat();
-                workbench.cancel_terminal_selection_on_press(event.button);
                 workbench.user_activity(cx);
                 // menubar.ts: a press outside the focused bar is a focus out.
                 if workbench.menubar_focus.state == menubar::MenubarState::Focused {
@@ -929,8 +896,6 @@ impl Workbench {
             extension_locks: Default::default(),
             extension_host_stopped: None,
             extension_host_crashes: Default::default(),
-    #[cfg(test)]
-            host_launch: None,
             proposed_api: exthost::proposed_api::ProposedApi::unbuilt(),
             proxy_auth: proxy_auth::ProxyAuth::default(),
             cli_profile: Default::default(),
@@ -956,8 +921,6 @@ impl Workbench {
             context_keys: HashMap::new(),
             output: Default::default(),
             output_view: output_view::OutputView::new(cx),
-            terminal_view: terminal_view::TerminalView::new(cx),
-            tasks: Default::default(),
             status_message: None,
             scrollbars: Default::default(),
             edge_scrollbars: Default::default(),
@@ -1103,7 +1066,6 @@ impl Workbench {
             workspace_storage: Arc::new(Mutex::new(Storage::in_memory())),
             user_data_profiles: Default::default(),
             icon_select: Default::default(),
-            appearance_editor: Default::default(),
             part_grid: part_grid::PartGrid::default(),
             part_views: HashMap::new(),
             parts_drawn: HashMap::new(),
@@ -1153,7 +1115,6 @@ impl Workbench {
             multi_diff_sash: Default::default(),
             diff_sash: Default::default(),
         };
-        crate::main_thread_commands::register_commands_documentation(&mut workbench);
         workbench.editors.disposed.settings = Some(workbench.settings.clone());
         workbench.register_workbench_actions();
         workbench.register_notebook_commands();
@@ -1269,7 +1230,6 @@ impl Workbench {
         workbench.register_profiles_editor_commands();
         workbench.register_workspace_trust_commands();
         workbench.register_workspace_trust_editor_commands();
-        workbench.register_appearance_customization_commands();
         workbench.register_host_commands();
         workbench.register_workspace_commands();
         workbench.register_workspace_editing_commands();
@@ -1315,8 +1275,6 @@ impl Workbench {
             workbench.store_editor_view_states();
             workbench.save_editor_part_state();
             workbench.save_pending_comments();
-            workbench.persist_terminal_state();
-            workbench.flush_environment_collections();
             workbench.store_editor_resolver_cache();
             workbench.store_active_side_bar_container();
             workbench.save_named_layout_on_shutdown();
@@ -1333,7 +1291,6 @@ impl Workbench {
         cx.on_release(move |workbench, cx| {
             workbench.release_kwin_blur(&kwin_window, cx);
             workbench.extension_locks.dispose(cx);
-            workbench.flush_environment_collections();
             workbench.store_explorer_view_state();
             workbench.store_scm_repositories_view_state();
             workbench.store_scm_view_state();
@@ -1445,11 +1402,6 @@ impl Workbench {
 
     /// Keeps the Explorer selection and the extension host in step with the group.
     fn editors_changed(&mut self, cx: &mut Context<Self>) {
-        self.editors_changed_with_terminal(None, cx);
-    }
-
-    /// A terminal reveal can keep input in a different visible pane. Use its owner throughout the update.
-    fn editors_changed_with_terminal(&mut self, terminal: Option<u32>, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.editors.closed_last_editor) {
             self.close_group_if_empty(self.editors.id);
         }
@@ -1473,7 +1425,6 @@ impl Workbench {
         self.notebook_variables_editor_changed(cx);
         self.drop_closed_search_editors();
         self.drop_closed_playground();
-        self.sync_terminal_editors(terminal, cx);
         self.sync_walkthrough_tabs();
         self.sync_preferences_editors(cx);
         self.load_search_editor_widget();
@@ -2516,7 +2467,6 @@ impl Workbench {
         left.extend(self.extension_status_items(true, |priority| priority <= PROBLEMS_PRIORITY, foreground, cx));
         left.extend(self.status_bar_message().and_then(|message| self.status_bar_entry("status.message", &crate::nls::localize_key(Some("vs/workbench/browser/parts/notifications/notificationsStatus#status.message"), "Status Message"), None, false, message, cx)));
         left.extend(self.window_progress_entry(cx.background_executor().now()).and_then(|entry| self.status_bar_extension_entry(&entry, foreground, cx)));
-        left.extend(self.terminal_recording_status_entry().and_then(|entry| self.status_bar_extension_entry(&entry, foreground, cx)));
         let mut right = self.extension_status_items(false, |priority| priority > EDITOR_STATUS_PRIORITY, foreground, cx);
         right.extend(self.editor_status_items(foreground, window, cx));
         right.extend(self.extension_status_items(false, |priority| priority <= EDITOR_STATUS_PRIORITY, foreground, cx));

@@ -78,46 +78,6 @@ impl Workbench {
     }
 }
 
-impl Workbench {
-    /// `resolveInputs(folder, 'tasks')`: the `inputs` of the folder's tasks.json, else of the merged `tasks` value.
-    pub(super) fn task_inputs(&self, folder: Option<&std::path::Path>) -> Option<Vec<Value>> {
-        let settings = self.settings.lock().unwrap();
-        let overrides = Overrides { resource: folder, override_identifier: None };
-        let inspected = settings.configuration.inspect("tasks", &overrides);
-        let folder_inputs = inspected.workspace_folder.value.and_then(|tasks| tasks["inputs"].as_array().cloned());
-        folder_inputs.or_else(|| settings.get_value(Some("tasks"), &overrides).and_then(|tasks| tasks["inputs"].as_array().cloned()))
-    }
-}
-
-/// `_collectTaskVariables`: the `${command:...}` and `${input:...}` of a shell or process task's command, args and
-/// options, or of a custom execution's definition, as the array `resolveWithInteraction` gets; `None` without any.
-pub(super) fn task_interactive_variables(task: &crate::tasks::configuration::Task) -> Option<Value> {
-    let source = match &task.execution {
-        Some(execution) if execution["customExecution"] == "customExecution" => {
-            let mut definition = task.definition.clone();
-            if let Some(members) = definition.as_object_mut() {
-                members.remove("_key");
-                members.remove("type");
-            }
-            definition
-        }
-        Some(execution) => execution.clone(),
-        None => return None,
-    };
-    let variables = interactive_variables(&source);
-    (!variables.is_empty()).then(|| Value::Array(variables.iter().map(|variable| Value::String(variable.variable())).collect()))
-}
-
-/// The task with its interactive variables replaced in its execution and definition.
-pub(super) fn task_with_variables(mut task: crate::tasks::configuration::Task, resolved: &[(String, String)]) -> crate::tasks::configuration::Task {
-    if let Some(execution) = &mut task.execution {
-        replace_variables(execution, resolved);
-    }
-    replace_variables(&mut task.definition, resolved);
-    task
-}
-
-/// baseConfigurationResolverService.ts `commandVariable.noStringType`.
 fn command_variable_error(command: &str) -> String {
     crate::nls::localize_args("vs/workbench/services/configurationResolver/browser/baseConfigurationResolverService#commandVariable.noStringType", "Cannot substitute command variable '{0}' because command did not return a result of type string.", &[command])
 }

@@ -558,8 +558,6 @@ impl Workbench {
             Some(super::comments_view::COMMENTS_VIEW_ID)
         } else if self.output_focused(window) {
             Some(super::output_view::OUTPUT_VIEW_ID)
-        } else if self.terminal_view.focus.is_focused(window) {
-            Some(super::terminal_view::TERMINAL_VIEW_ID)
         } else if self.debug_console.focus.is_focused(window) || self.debug_console.input_focus.is_focused(window) {
             Some(super::debug_console::DEBUG_PANEL_ID)
         } else {
@@ -759,7 +757,6 @@ fn panel_view_icon(container: &str) -> &'static str {
     match container {
         super::problems_view::MARKERS_CONTAINER_ID => "warning",
         super::output_view::OUTPUT_VIEW_ID => "output",
-        super::terminal_view::TERMINAL_VIEW_ID => "terminal",
         super::debug_console::DEBUG_PANEL_ID => "debug-console",
         super::comments_view::COMMENTS_VIEW_ID => "comment-discussion",
         super::testing_view::TEST_RESULTS_VIEW_ID => "checklist",

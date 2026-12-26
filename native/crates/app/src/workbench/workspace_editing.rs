@@ -198,7 +198,7 @@ impl Workbench {
         // Tasks and debug sessions run in local folders only.
         let paths: Vec<PathBuf> = folders.iter().filter_map(WorkspaceFolder::local_path).map(Path::to_path_buf).collect();
         let mut reasons: Vec<String> = Vec::new();
-        for reason in self.task_remove_folders_vetoes(&paths).into_iter().chain(self.debug_remove_folders_veto(&paths)) {
+        for reason in self.debug_remove_folders_veto(&paths) {
             if !reasons.contains(&reason) {
                 reasons.push(reason);
             }
@@ -218,7 +218,6 @@ impl Workbench {
                 return false;
             }
             let Ok(sessions_ended) = workbench.update_in(cx, |workbench, window, cx| {
-                workbench.terminate_tasks_in_folders(&paths, window, cx);
                 workbench.stop_debug_sessions_in_folders(&paths, window, cx)
             }) else {
                 return false;

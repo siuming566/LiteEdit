@@ -45,32 +45,7 @@ fn canceled() -> Value {
 }
 
 impl ExtensionLocks {
-    fn acquire(&mut self, call: &str, extension: &str, cx: &mut App) -> Outcome {
-        if self.drained.is_some() {
-            return Outcome::Ready(Err(canceled()));
-        }
-        self.release(call, cx);
-        let locks = cx.default_global::<ExtensionLockQueue>();
-        locks.next += 1;
-        let ticket = locks.next;
-        let extension = extension.to_lowercase();
-        let queue = locks.queues.entry(extension.clone()).or_default();
-        self.requests.insert(call.to_owned(), Place { extension, ticket });
-        if queue.is_empty() {
-            queue.insert(ticket, None);
-            Outcome::done()
-        } else {
-            let (grant, granted) = oneshot::channel();
-            queue.insert(ticket, Some(grant));
-            Outcome::Pending(granted)
-        }
-    }
 
-    fn release(&mut self, call: &str, cx: &mut App) {
-        if let Some(place) = self.requests.remove(call) {
-            Self::remove(place, cx);
-        }
-    }
 
     fn remove(place: Place, cx: &mut App) {
         let queues = &mut cx.global_mut::<ExtensionLockQueue>().queues;
@@ -114,15 +89,6 @@ impl ExtensionLocks {
 }
 
 impl Workbench {
-    pub(crate) fn handle_extension_lock(&mut self, method: &str, args: &[Value], cx: &mut Context<Self>) -> Outcome {
-        let Some(call) = args.first().and_then(Value::as_str) else { return Outcome::error("Missing extension lock call id") };
-        if method == "$acquireExtensionLock" {
-            let Some(extension) = args.get(1).and_then(Value::as_str) else { return Outcome::error("Missing extension id") };
-            return self.extension_locks.acquire(call, extension, cx);
-        }
-        self.extension_locks.release(call, cx);
-        Outcome::done()
-    }
 
     /// `MainThreadExtensionLocks._drain`: stop granting immediately. Only a host holding a lock
     /// needs time to cancel its tasks. All shutdown callers share one deadline and one host call.

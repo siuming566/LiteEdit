@@ -14,22 +14,6 @@ use crate::testing::{GROUP_COVERAGE, GROUP_DEBUG, GROUP_RUN, ResultState, parent
 const MAX_TESTS_IN_SUBMENU: usize = 30;
 
 impl Workbench {
-    pub(super) fn register_testing_gutter_commands(&mut self) {
-        // testing.contribution.ts: reveals the test and opens the Test Explorer.
-        self.commands.register("_revealTestInExplorer", |workbench, args, window, cx| {
-            let Some(id) = args.first().and_then(|arg| arg.as_str().or(arg["extId"].as_str())) else { return Outcome::done() };
-            workbench.expand_test_ancestors(id);
-            workbench.testing_view.selected = Some(id.to_owned());
-            workbench.testing_view.reveal_pending.set(true);
-            workbench.open_testing_view(args.get(1) == Some(&json!(true)), window, cx);
-            Outcome::done()
-        });
-        self.commands.register("_testing.gutterPickAndRun", |workbench, args, window, cx| {
-            let tests: Vec<String> = args.iter().filter_map(|arg| arg.as_str().map(str::to_owned)).collect();
-            workbench.pick_and_run_test(&tests, window, cx);
-            Outcome::done()
-        });
-    }
 
     /// The actions of the tests whose range starts on the 1-based `line` of the active editor's file.
     pub(super) fn test_gutter_actions(&mut self, line: u32, window: &Window) -> Vec<MenuAction> {
@@ -130,34 +114,6 @@ impl Workbench {
         labeled.into_iter().map(|(label, _, id)| (label, id.clone())).collect()
     }
 
-    /// `MultiRunTestDecoration.pickAndRun`: a test of the line, then one of its gutter actions.
-    fn pick_and_run_test(&mut self, tests: &[String], window: &mut Window, cx: &mut Context<Self>) {
-        let labeled = self.multi_test_labels(tests);
-        let entries = labeled.iter().enumerate().map(|(index, (label, _))| PickEntry::Item(Item { handle: index as i64, label: label.clone(), ..Item::default() })).collect();
-        let picked_test = self.debug_pick(&crate::nls::localize_key(Some("vs/workbench/contrib/testing/browser/testingDecorations#selectTestToRun"), "Select a test to run"), entries, window, cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let Some(index) = picked_test.await.ok().flatten().and_then(|handle| handle.parse::<usize>().ok()) else { return };
-            let (label, id) = &labeled[index];
-            let Ok((picked_action, commands)) = this.update_in(cx, |workbench, window, cx| {
-                let mut commands = Vec::new();
-                let mut entries = Vec::new();
-                for action in workbench.test_context_menu_actions(id, window) {
-                    match action {
-                        MenuAction::Command { id, title, .. } => {
-                            entries.push(PickEntry::Item(Item { handle: commands.len() as i64, label: title, ..Item::default() }));
-                            commands.push(id);
-                        }
-                        MenuAction::Separator => entries.push(PickEntry::Separator(None)),
-                        MenuAction::Submenu { .. } => {}
-                    }
-                }
-                (workbench.debug_pick(label, entries, window, cx), commands)
-            }) else { return };
-            let Some(index) = picked_action.await.ok().flatten().and_then(|handle| handle.parse::<usize>().ok()) else { return };
-            let _ = this.update_in(cx, |workbench, window, cx| drop(workbench.execute_command(&commands[index], Vec::new(), window, cx)));
-        })
-        .detach();
-    }
 
     /// An item running `command` with `args`, registered under an id of its own since a menu passes every item the
     /// same arguments: the gutter's the line's `{ lineNumber, uri }`, the Test Results tree's the row's context.

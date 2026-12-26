@@ -683,28 +683,6 @@ impl Workbench {
         actions
     }
 
-    /// Up, Down, Home, End and Enter in the focused list (listWidget.ts), across the views.
-    pub(super) fn move_extensions_focus(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let rows: Vec<(usize, usize)> = self.extensions_viewlet.panes.iter().enumerate().filter(|(_, pane)| self.view_pane_expanded(PaneContainer::Extensions, pane.descriptor.id)).flat_map(|(index, pane)| (0..pane.extensions.len()).map(move |row| (index, row))).collect();
-        if rows.is_empty() {
-            return;
-        }
-        let current = self.extensions_viewlet.focused.and_then(|focused| rows.iter().position(|row| *row == focused));
-        let next = match (current, delta) {
-            (None, _) => 0,
-            (Some(_), isize::MIN) => 0,
-            (Some(_), isize::MAX) => rows.len() - 1,
-            (Some(current), delta) => (current as isize + delta).clamp(0, rows.len() as isize - 1) as usize,
-        };
-        let key = rows[next];
-        self.extensions_viewlet.focused = Some(key);
-        self.extensions_viewlet.selected = Some(key);
-        self.extensions_viewlet.panes[key.0].scroll.scroll_to_item(key.1, ScrollStrategy::Top);
-        if let Some(extension) = self.extensions_viewlet.panes[key.0].extensions.get(key.1).cloned() {
-            self.open_extension_editor(extension, true, window, cx);
-        }
-        cx.notify();
-    }
 }
 
 /// InstallDropdownAction: with `preferPreReleases` (a quality other than `stable`) the pre-release install comes first.

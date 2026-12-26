@@ -133,8 +133,6 @@ fn designated_requirement(bundle: &Path) -> anyhow::Result<String> {
     output.lines().find_map(|line| line.trim_start_matches("# ").strip_prefix("designated => ")).map(str::to_owned).context("codesign printed no designated requirement")
 }
 
-/// The helper's first argument: `rscode --apply-update <pid> <staged .app> <installed .app> [--relaunch <args>...]`.
-pub const APPLY_UPDATE: &str = "--apply-update";
 
 /// Starts the helper (ShipIt) from this executable, in its own process group so it outlives the app, logging to
 /// `ShipIt_stderr.log`. With `relaunch` it starts the app again with this process's arguments.
@@ -151,30 +149,6 @@ pub fn spawn_helper(staged: &Path, installed: &Path, relaunch: bool) -> anyhow::
     Ok(())
 }
 
-/// The helper: waits for the app to exit, verifies the staged bundle against the installed one, swaps them
-/// (`replace`), relaunches, then deletes the old copy. A failed swap leaves the installed app as it was.
-pub fn apply_update(args: &[String]) -> anyhow::Result<()> {
-    let [pid, staged, installed, rest @ ..] = args else { bail!("usage: {APPLY_UPDATE} <pid> <staged .app> <installed .app> [--relaunch <args>...]") };
-    let (staged, installed) = (Path::new(staged), Path::new(installed));
-    let relaunch = rest.first().is_some_and(|arg| arg == "--relaunch").then(|| &rest[1..]);
-    let log = |message: String| eprintln!("{} [ShipIt] {message}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f"));
-    wait_for_exit(pid.parse()?)?;
-    let aside = installed.with_file_name(format!(".{}.old", installed.file_name().context("an app path")?.to_string_lossy()));
-    let swapped = verify_signature(staged, installed).and_then(|()| replace(staged, installed, &aside));
-    match &swapped {
-        Ok(()) => log(format!("installed {} at {}", staged.display(), installed.display())),
-        Err(error) => log(format!("update not installed: {error:#}")),
-    }
-    if let Some(args) = relaunch {
-        let executable = bundle_executable(installed)?;
-        Command::new(&executable).args(args).spawn().with_context(|| format!("relaunching {}", executable.display()))?;
-        log(format!("relaunched {}", executable.display()));
-    }
-    if swapped.is_ok() {
-        std::fs::remove_dir_all(&aside)?;
-    }
-    swapped
-}
 
 /// updateService.win32.ts `doQuitAndInstall` without background updates: Restart to Update runs the downloaded user
 /// setup, detached, whose `runcode` task starts the app again once installed; a plain quit installs nothing.
@@ -197,10 +171,6 @@ pub fn spawn_helper(setup: &Path, _installed: &Path, relaunch: bool) -> anyhow::
     Ok(())
 }
 
-#[cfg(windows)]
-fn wait_for_exit(_pid: u32) -> anyhow::Result<()> {
-    bail!("{APPLY_UPDATE} is the macOS helper: the setup installs a Windows update")
-}
 
 #[cfg(unix)]
 fn wait_for_exit(pid: libc::pid_t) -> anyhow::Result<()> {
@@ -214,26 +184,7 @@ fn wait_for_exit(pid: libc::pid_t) -> anyhow::Result<()> {
     bail!("process {pid} did not exit in 5 minutes")
 }
 
-/// The bundle's `CFBundleExecutable`: an update may rename it (vsrustium to rscode).
-fn bundle_executable(bundle: &Path) -> anyhow::Result<PathBuf> {
-    let name = run(Command::new("/usr/bin/plutil").args(["-extract", "CFBundleExecutable", "raw", "-o", "-"]).arg(bundle.join("Contents/Info.plist")))?;
-    Ok(bundle.join("Contents/MacOS").join(name.trim()))
-}
 
-/// Moves `installed` to `aside`, then `new` to `installed` (a copy with ditto across volumes); any failure after the
-/// first move puts the installed app back, so a failed update never leaves a broken install.
-pub fn replace(new: &Path, installed: &Path, aside: &Path) -> anyhow::Result<()> {
-    let _ = std::fs::remove_dir_all(aside);
-    std::fs::rename(installed, aside).with_context(|| format!("Could not move {} aside", installed.display()))?;
-    let moved = match std::fs::rename(new, installed) {
-        Err(error) if error.raw_os_error() == Some(libc::EXDEV) => run(Command::new("/usr/bin/ditto").arg(new).arg(installed)).map(drop),
-        moved => moved.map_err(anyhow::Error::from),
-    };
-    let Err(error) = moved else { return Ok(()) };
-    let _ = std::fs::remove_dir_all(installed);
-    std::fs::rename(aside, installed).with_context(|| format!("Could not move the update in ({error:#}), nor {} back", aside.display()))?;
-    Err(error).context("Could not move the update in; the installed app was put back")
-}
 
 /// Runs the command; its stdout and stderr together on success (codesign prints its details to stderr), an error
 /// with stderr otherwise.

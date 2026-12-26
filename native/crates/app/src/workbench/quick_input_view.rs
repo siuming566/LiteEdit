@@ -472,7 +472,7 @@ impl Workbench {
             // the box would, so key and modifier events (a quick navigation's release) still reach the workbench.
             .when(input.kind == Kind::QuickPick && input.hide_input, |widget| widget.track_focus(&self.quick_inputs.focus))
             // The quick widget's element takes the focus from the widget's own handle, so focus inside it keeps it shown.
-            .when(input.kind == Kind::Widget, |widget| widget.track_focus(&self.quick_inputs.focus).children(self.icon_picker_quick_widget(width, window, cx)));
+            .when(input.kind == Kind::Widget, |widget| widget.track_focus(&self.quick_inputs.focus));
         // quickInput.css: the open and close animations are `.modern-ui.monaco-enable-motion` ones.
         if frosted || self.is_motion_reduced() {
             return interactive.then(|| widget.into_any_element());

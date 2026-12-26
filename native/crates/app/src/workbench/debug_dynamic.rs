@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 
 use super::Workbench;
 use super::debug_service::{BUTTON_ANSWER, answer, on_workbench};
-use super::debug_task_runner::DebugTasks;
 use crate::quick_input::{Button, Entry, Item};
 
 /// debugStorage.ts `DEBUG_RECENT_DYNAMIC_CONFIGURATIONS`.
@@ -124,7 +123,7 @@ impl Workbench {
                 let name = config["name"].as_str().unwrap_or_default().to_owned();
                 // The provider's type, not the config's: a config can have a subtype such as `node-terminal`.
                 workbench.select_dynamic_configuration(folder.clone(), name, debug_type);
-                drop(workbench.start_debugging(folder, config, json!({ "startedByUser": true }), DebugTasks::PreLaunch, window, cx));
+                drop(workbench.start_debugging(folder, config, json!({ "startedByUser": true }), window, cx));
             });
         })
         .detach();
@@ -158,7 +157,7 @@ impl Workbench {
                 Err(message) => return drop(on_workbench(&this, cx, |workbench, _, _| workbench.notify_error(message))),
             };
             let config = configurations.into_iter().map(|(_, config)| config).find(|config| config["name"].as_str() == Some(&name));
-            let _ = on_workbench(&this, cx, |workbench, window, cx| drop(workbench.start_debugging(folder, config.unwrap_or(Value::Null), options, DebugTasks::PreLaunch, window, cx)));
+            let _ = on_workbench(&this, cx, |workbench, window, cx| drop(workbench.start_debugging(folder, config.unwrap_or(Value::Null), options, window, cx)));
         })
         .detach();
     }

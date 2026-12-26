@@ -19,19 +19,6 @@ const TEST_ITEM_CONTEXT_MID: u64 = 16;
 pub(super) const HAS_NON_DEFAULT_PROFILE: u64 = 1 << 4;
 const EXCLUDED_KEY: &str = "excludedTestItems";
 
-/// The tests a test command runs on: test ids, or a row's `TestItemTreeElement.toJSON` (its chain of serialized
-/// tests below the controller, or `{ controllerId }` for a controller's root).
-pub(super) fn test_ids(args: &[Value]) -> Vec<String> {
-    let mut ids = Vec::new();
-    for arg in args {
-        let id = match arg["tests"].as_array().and_then(|tests| tests.last()) {
-            Some(test) => test["item"]["extId"].as_str(),
-            None => arg.as_str().or(arg["controllerId"].as_str()).or(arg["id"].as_str()),
-        };
-        ids.extend(id.map(str::to_owned));
-    }
-    ids
-}
 
 /// testingContextKeys.ts `testResultStateToContextValues`.
 pub(super) fn result_state_context(state: ResultState) -> &'static str {
@@ -47,55 +34,6 @@ pub(super) fn result_state_context(state: ResultState) -> &'static str {
 }
 
 impl Workbench {
-    pub(super) fn register_test_item_commands(&mut self) {
-        // `RunVisibleAction`: the shown tests within the row's.
-        for (id, group) in [("testing.run", GROUP_RUN), ("testing.debug", GROUP_DEBUG), ("testing.coverage", GROUP_COVERAGE)] {
-            self.commands.register(id, move |workbench, args, window, cx| {
-                let (include, exclude) = workbench.testing_include_exclude(group, Some(&test_ids(&args)));
-                workbench.run_tests(&include, Some(&exclude), group, window, cx);
-                cx.notify();
-                Outcome::done()
-            });
-        }
-        self.commands.register("testing.editFocusedTest", |workbench, args, window, cx| {
-            if let Some(id) = test_ids(&args).first() {
-                workbench.reveal_test(id, window, cx);
-            }
-            Outcome::done()
-        });
-        // `HideTestAction`, `UnhideTestAction` and `UnhideAllTestsAction`.
-        for (id, exclude) in [("testing.hideTest", true), ("testing.unhideTest", false)] {
-            self.commands.register(id, move |workbench, args, _, cx| {
-                for test in test_ids(&args) {
-                    workbench.set_test_excluded(&test, exclude, cx);
-                }
-                Outcome::done()
-            });
-        }
-        self.commands.register("testing.unhideAllTests", |workbench, _, _, cx| {
-            workbench.testing.excluded.clear();
-            workbench.store_test_exclusions(cx);
-            Outcome::done()
-        });
-        // `RunUsingProfileAction`: a profile of the first test's, then the tests that profile can run.
-        self.commands.register("testing.runUsing", |workbench, args, window, cx| {
-            let ids = test_ids(&args);
-            let Some(first) = ids.first() else { return Outcome::done() };
-            let picked = workbench.pick_test_profile(first, window, cx);
-            cx.spawn_in(window, async move |this, cx| {
-                let Some(profile) = picked.await else { return };
-                let _ = this.update_in(cx, |workbench, window, cx| {
-                    let items = &workbench.testing.collection.items;
-                    let test_ids: Vec<&String> = ids.iter().filter(|id| items.get(*id).is_some_and(|test| profile.can_run(test))).collect();
-                    let request = json!({ "group": profile.group, "targets": [{ "profileId": profile.profile_id, "controllerId": profile.controller_id, "testIds": test_ids }] });
-                    workbench.run_resolved_tests(request, window, cx);
-                    cx.notify();
-                });
-            })
-            .detach();
-            Outcome::done()
-        });
-    }
 
     /// testExplorerActions.ts's `MenuId.TestItem` registrations, then the `testing/item/context` contributions.
     pub(super) fn test_item_menus(&self) -> Vec<MenuItem> {
@@ -158,16 +96,6 @@ impl Workbench {
         context
     }
 
-    /// testExclusions.ts `toggle` with `exclude` given.
-    fn set_test_excluded(&mut self, id: &str, exclude: bool, cx: &mut Context<Self>) {
-        let excluded = &mut self.testing.excluded;
-        match excluded.iter().position(|test| test == id) {
-            Some(index) if !exclude => _ = excluded.remove(index),
-            None if exclude => excluded.push(id.to_owned()),
-            _ => return,
-        }
-        self.store_test_exclusions(cx);
-    }
 
     /// testProfileService.ts `capabilitiesForTest` without its continuous run bit.
     pub(super) fn test_capabilities(&self, id: &str) -> u64 {
@@ -181,11 +109,6 @@ impl Workbench {
         capabilities
     }
 
-    /// The `excludedTestItems` workspace value.
-    fn store_test_exclusions(&mut self, cx: &mut Context<Self>) {
-        self.workspace_storage.lock().unwrap().set(EXCLUDED_KEY, json!(self.testing.excluded).to_string());
-        cx.notify();
-    }
 
     pub(super) fn restore_test_exclusions(&mut self) {
         let stored = self.workspace_storage.lock().unwrap().get(EXCLUDED_KEY).and_then(|raw| serde_json::from_str(raw).ok());
@@ -213,31 +136,6 @@ impl Workbench {
         self.show_context_menu_actions(actions, &context, anchor, args, window, cx);
     }
 
-    /// testingConfigurationUi.ts `vscode.pickTestProfile` with `onlyForTest`: the profiles of the test's
-    /// controller that can run it, under their group's name.
-    fn pick_test_profile(&mut self, test_id: &str, window: &mut Window, cx: &mut Context<Self>) -> Task<Option<Profile>> {
-        let Some(test) = self.testing.collection.items.get(test_id) else { return Task::ready(None) };
-        let mut profiles: Vec<Profile> = self.testing.profiles.iter().filter(|profile| profile.controller_id == test.controller_id() && profile.can_run(test)).cloned().collect();
-        profiles.sort_by_key(|profile| profile.group);
-        let mut entries = Vec::new();
-        for (index, profile) in profiles.iter().enumerate() {
-            if index == 0 || profiles[index - 1].group != profile.group {
-                entries.push(PickEntry::Separator(super::testing_continuous::group_name(profile.group)));
-            }
-            entries.push(PickEntry::Item(Item { handle: index as i64, label: profile.label.clone(), ..Item::default() }));
-        }
-        let (sender, receiver) = futures::channel::oneshot::channel();
-        let mut input = QuickInput::new(0, Kind::QuickPick);
-        input.placeholder = Some(crate::nls::localize_key(Some("vs/workbench/contrib/testing/browser/testingConfigurationUi#testConfigurationUi.pick"), "Pick a test profile to use").into_owned());
-        input.set_items(entries);
-        let id = self.quick_inputs.add(input, Owner::Debug(Some(sender)));
-        self.show_quick_input(id, window, cx);
-        self.flush_quick_input_events(window, cx);
-        cx.spawn(async move |_, _| {
-            let handle = receiver.await.ok().flatten()?;
-            profiles.get(handle.parse::<usize>().ok()?).cloned()
-        })
-    }
 }
 
 #[cfg(test)]

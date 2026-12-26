@@ -1098,14 +1098,6 @@ impl Workbench {
         Some(Content { widths, fixed: frame + head + form + additional_height, comments, is_editing, is_new })
     }
 
-    /// `reveal` of a floating widget: scrolled into view with its code at the next layout.
-    pub(super) fn reveal_floating_comment_widget(&mut self, controller: u64, thread: u64) {
-        for widget in self.comments.widgets.iter_mut().filter(|widget| widget.controller == controller && widget.thread == thread) {
-            if let Place::Floating(floating) = &mut widget.place {
-                floating.pending_reveal.get_or_insert(false);
-            }
-        }
-    }
 
     /// The scroll state of a floating widget's comments; a fresh one once the widget is gone.
     pub(super) fn floating_comments_scroll(&self, controller: u64, thread: u64) -> ScrollHandle {

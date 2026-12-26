@@ -47,31 +47,9 @@ impl CellStatusBars {
 }
 
 impl Workbench {
-    pub(super) fn register_cell_status_bar_provider(&mut self, handle: u64, event_handle: Option<u64>, view_type: String, cx: &mut Context<Self>) {
-        self.notebook_views.status_bars.providers.push(Provider { handle, event_handle, view_type });
-        self.update_all_cell_status_bars(cx);
-    }
 
-    pub(super) fn unregister_cell_status_bar_provider(&mut self, handle: u64, cx: &mut Context<Self>) {
-        self.notebook_views.status_bars.providers.retain(|provider| provider.handle != handle);
-        self.update_all_cell_status_bars(cx);
-    }
 
-    /// `$emitCellStatusBarEvent`: the provider's `onDidChangeCellStatusBarItems`.
-    pub(super) fn cell_status_bar_event(&mut self, event_handle: u64, cx: &mut Context<Self>) {
-        if self.notebook_views.status_bars.providers.iter().any(|provider| provider.event_handle == Some(event_handle)) {
-            self.update_all_cell_status_bars(cx);
-        }
-    }
 
-    /// `_updateEverything`: every cell of the notebooks in editors asks the providers again.
-    pub(super) fn update_all_cell_status_bars(&mut self, cx: &mut Context<Self>) {
-        let mut keys: Vec<String> = self.host.notebooks.editors.iter().map(|editor| editor.notebook.clone()).collect();
-        keys.dedup();
-        for key in keys {
-            self.update_notebook_cell_status_bars(&key, cx);
-        }
-    }
 
     /// A notebook shown or edited (cells, outputs, metadata): its cells ask the providers again.
     pub(super) fn update_notebook_cell_status_bars(&mut self, key: &str, cx: &mut Context<Self>) {

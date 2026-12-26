@@ -67,10 +67,6 @@ enum Provider {
     ExtensionHover,
     Notification(u64),
     Comments,
-    /// terminalAccessibleBufferProvider.ts: the terminal instance's buffer.
-    Terminal(u32),
-    /// terminalAccessibilityHelp.ts.
-    TerminalHelp(u32),
     /// extensionAccesibilityHelp.contribution.ts: a contributed view's `accessibilityHelpContent`.
     ExtensionHelp(&'static str),
     /// customEditors.ts: a custom editor's `accessibilityHelpContent`, by view type.
@@ -88,8 +84,6 @@ impl Provider {
             Provider::Hover(_) | Provider::ExtensionHover => "hover",
             Provider::Notification(_) => "notification",
             Provider::Comments => "comments",
-            Provider::Terminal(_) => "terminal",
-            Provider::TerminalHelp(_) => "terminal-help",
             Provider::ExtensionHelp(view) | Provider::CustomEditorHelp(view) => view,
             Provider::Notebook => "notebook",
         }
@@ -103,7 +97,6 @@ impl Provider {
             Provider::Hover(_) | Provider::ExtensionHover => Some("accessibility.verbosity.hover"),
             Provider::Notification(_) => Some("accessibility.verbosity.notification"),
             Provider::Comments => Some("accessibility.verbosity.comments"),
-            Provider::Terminal(_) | Provider::TerminalHelp(_) => Some("accessibility.verbosity.terminal"),
             Provider::Notebook => Some("accessibility.verbosity.notebook"),
             Provider::ExtensionHelp(_) | Provider::CustomEditorHelp(_) => None,
         }
@@ -162,11 +155,6 @@ impl Workbench {
             } else if workbench.content_hover_visible() {
                 let index = workbench.focused_hover_part_index(window);
                 workbench.show_accessible_view(Provider::Hover(index), true, window, cx);
-            } else if workbench.terminal_view.focus.is_focused(window) || workbench.accessibility.view.shown.as_ref().is_some_and(|shown| matches!(shown.provider, Provider::Terminal(_))) {
-                // terminal.accessibility.contribution.ts `TerminalAccessibilityHelpContribution` (priority 105).
-                if let Some(id) = workbench.terminal_view.active_instance_id() {
-                    workbench.show_accessible_view(Provider::TerminalHelp(id), true, window, cx);
-                }
             } else if let Some(view) = workbench.focused_movable_view(window).filter(|&view| workbench.view_accessibility_help_content(view).is_some()) {
                 workbench.show_accessible_view(Provider::ExtensionHelp(view), true, window, cx);
             } else if let Some(view_type) = workbench.focused_custom_editor_with_help() {
@@ -189,8 +177,6 @@ impl Workbench {
                 workbench.show_accessible_view_content(Provider::Notebook, false, false, (content, Vec::new(), Vec::new()), window, cx);
             } else if let Some(key) = workbench.notification_focused(window) {
                 workbench.show_accessible_view(Provider::Notification(key), false, window, cx);
-            } else if workbench.terminal_view.focus.is_focused(window) {
-                workbench.show_terminal_accessible_buffer(window, cx);
             } else if workbench.content_hover_focused(window) {
                 let index = workbench.focused_hover_part_index(window);
                 workbench.show_accessible_view(Provider::Hover(index), false, window, cx);
@@ -199,30 +185,6 @@ impl Workbench {
                 workbench.show_accessible_view(Provider::ExtensionHover, false, window, cx);
                 workbench.dismiss_hover(cx);
             }
-            Outcome::done()
-        });
-        // terminal.accessibility.contribution.ts.
-        self.commands.register("workbench.action.terminal.focusAccessibleBuffer", |workbench, _, window, cx| {
-            if workbench.terminal_view.instances.is_empty() {
-                workbench.create_terminal(None, false, window, cx);
-            }
-            workbench.show_terminal_accessible_buffer(window, cx);
-            Outcome::done()
-        });
-        self.commands.register("workbench.action.terminal.accessibleBufferGoToNextCommand", |workbench, _, window, cx| {
-            workbench.accessible_buffer_go_to_command(true, window, cx);
-            Outcome::done()
-        });
-        self.commands.register("workbench.action.terminal.accessibleBufferGoToPreviousCommand", |workbench, _, window, cx| {
-            workbench.accessible_buffer_go_to_command(false, window, cx);
-            Outcome::done()
-        });
-        self.commands.register("workbench.action.terminal.scrollToBottomAccessibleView", |workbench, _, window, cx| {
-            workbench.set_terminal_accessible_view_line(None, window, cx);
-            Outcome::done()
-        });
-        self.commands.register("workbench.action.terminal.scrollToTopAccessibleView", |workbench, _, window, cx| {
-            workbench.set_terminal_accessible_view_line(Some(0), window, cx);
             Outcome::done()
         });
         self.commands.register("editor.action.accessibleViewDisableHint", |workbench, _, _, cx| {
@@ -319,13 +281,9 @@ impl Workbench {
     /// it and the read more, verbosity and exit hints after it, `<keybinding:id>` resolved, then the configure hints.
     fn accessible_view_content(&self, provider: Provider, help: bool, view_help: bool, window: &Window) -> Option<(String, Vec<String>, Vec<String>)> {
         let content = match (provider, view_help) {
-            // The terminal buffer's `customHelp` is the terminal's accessibility help.
-            (Provider::Terminal(id), true) => self.terminal_accessibility_help(id),
             // The hover view's `customHelp` is the hover's help.
             (Provider::Hover(index), true) => self.hover_accessibility_help(index, window),
             (_, true) => self.accessible_view_help_dialog_content(provider),
-            (Provider::Terminal(id), _) => self.terminal_view.instance(id)?.accessible_buffer().lines.join("\n"),
-            (Provider::TerminalHelp(id), _) => self.terminal_accessibility_help(id),
             (Provider::Editor, _) => self.editor_accessibility_help(),
             (Provider::MergeEditor { .. }, _) => merge_editor_help(),
             (Provider::Hover(index), _) if help => self.hover_accessibility_help(index, window),
@@ -509,88 +467,6 @@ impl Workbench {
         with_severity_prefix(&label, item.severity)
     }
 
-    /// `TerminalAccessibleViewContribution.show` with the `terminal.integrated.accessibleViewPreserveCursorPosition`
-    /// position: the bottom line, or with the setting on, where the view last closed.
-    fn show_terminal_accessible_buffer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.terminal_view.active_instance_id() else { return };
-        let provider = Provider::Terminal(id);
-        let Some(content) = self.accessible_view_content(provider, false, false, window) else { return };
-        let preserve = self.setting("terminal.integrated.accessibleViewPreserveCursorPosition") == json!(true);
-        let remembered = preserve && self.accessibility.view.last_positions.contains_key(provider.id());
-        self.show_accessible_view_content(provider, false, false, content, window, cx);
-        if !remembered {
-            self.set_terminal_accessible_view_line(None, window, cx);
-        }
-    }
-
-    /// `setPosition(new Position(line, 1), true)`: the cursor at the line's start, revealed; the last line for none.
-    fn set_terminal_accessible_view_line(&mut self, line: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(shown) = self.accessibility.view.shown.as_mut().filter(|shown| matches!(shown.provider, Provider::Terminal(_)) && !shown.help) else { return };
-        let line = line.unwrap_or(shown.lines.len().saturating_sub(1));
-        shown.selection = Selection::caret(Position::new(line, 0));
-        shown.leftover = 0;
-        self.reveal_accessible_view_cursor(window);
-        cx.notify();
-    }
-
-    /// `navigateToCommand`: the cursor to the next or previous command's line, its command line announced.
-    fn accessible_buffer_go_to_command(&mut self, next: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((id, current)) = self.accessibility.view.shown.as_ref().and_then(|shown| match shown.provider {
-            Provider::Terminal(id) if !shown.help => Some((id, shown.selection.head.line + 1)),
-            _ => None,
-        }) else {
-            return;
-        };
-        let Some(instance) = self.terminal_view.instance(id) else { return };
-        let commands = instance.accessible_buffer().commands;
-        let target = match next {
-            true => commands.into_iter().filter(|(line, _, _)| *line > current).min_by_key(|(line, _, _)| *line),
-            false => commands.into_iter().filter(|(line, _, _)| *line < current).max_by_key(|(line, _, _)| *line),
-        };
-        let Some((line, command, _)) = target else { return };
-        self.set_terminal_accessible_view_line(Some(line - 1), window, cx);
-        if !command.is_empty() {
-            self.aria_alert(&command);
-        }
-    }
-
-    /// terminalAccessibilityHelp.ts `provideContent`, without the voice and Windows parts.
-    fn terminal_accessibility_help(&self, id: u32) -> String {
-        let mut content = vec![
-            localize_args("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#focusAccessibleTerminalView", "The Focus Accessible Terminal View command<keybinding:{0}> enables screen readers to read terminal contents.", &["workbench.action.terminal.focusAccessibleBuffer"]),
-            localize_key(Some("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#preserveCursor"), "Customize the behavior of the cursor when toggling between the terminal and accessible view with `terminal.integrated.accessibleViewPreserveCursorPosition.`").into_owned(),
-            localize_args("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#openDetectedLink", "The Open Detected Link command<keybinding:{0}> enables screen readers to easily open links found in the terminal.", &["workbench.action.terminal.openDetectedLink"]),
-            localize_args("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#newWithProfile", "The Create New Terminal (With Profile) command<keybinding:{0}> allows for easy terminal creation using a specific profile.", &["workbench.action.terminal.newWithProfile"]),
-            localize_args("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#focusAfterRun", "Configure what gets focused after running selected text in the terminal with `{0}`.", &["terminal.integrated.focusAfterRun"]),
-            localize_key(Some("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#iconPicker"), "Change Icon opens a searchable icon grid. Enter a name or search term to filter, then press Down Arrow to enter the grid. Arrow keys move between icons, Home and End move to the first and last icon, and Up Arrow from the top row returns to search. Tab and Shift+Tab move between search, the Reset to Default action after it, and the grid. Press Enter to choose an icon or reset the default terminal icon without changing its color. Escape cancels without changing the icon.").into_owned(),
-        ];
-        if self.setting("terminal.integrated.accessibleViewFocusOnCommandExecution") != json!(true) {
-            content.push(localize_key(Some("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#focusViewOnExecution"), "Enable `terminal.integrated.accessibleViewFocusOnCommandExecution` to automatically focus the terminal accessible view when a command is executed in the terminal.").into_owned());
-        }
-        if self.setting("terminal.integrated.suggest.enabled") == json!(true) {
-            content.extend([
-                localize_args("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#suggestTrigger", "The terminal request completions command can be invoked manually<keybinding:{0}>, but also appears while typing.", &["workbench.action.terminal.triggerSuggest"]),
-                localize_key(Some("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#suggest"), "When the terminal suggest widget is focused:").into_owned(),
-                localize_args("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#suggestCommands", "- Accept the suggestion<keybinding:{0}> and configure suggest settings<keybinding:{1}>.", &["workbench.action.terminal.acceptSelectedSuggestion", "workbench.action.terminal.configureSuggestSettings"]),
-                localize_args("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#suggestCommandsMore", "- Toggle between the widget and terminal<keybinding:{0}> and toggle details focus<keybinding:{1}> to learn more about the suggestion.", &["workbench.action.terminal.suggestToggleDetails", "workbench.action.terminal.suggestToggleDetailsFocus"]),
-                localize_args("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#suggestLearnMore", "- Learn more about the suggestion<keybinding:{0}>.", &["workbench.action.terminal.suggestLearnMore"]),
-                localize_args("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#suggestConfigure", "-Configure suggest settings<keybinding:{0}> ", &["workbench.action.terminal.configureSuggestSettings"]),
-            ]);
-        }
-        match self.terminal_view.instance(id).is_some_and(|instance| instance.shell_integration.has_command_detection) {
-            true => content.extend([
-                localize_key(Some("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#shellIntegration"), "The terminal has a feature called shell integration that offers an enhanced experience and provides useful commands for screen readers such as:").into_owned(),
-                format!("- {}", localize_args("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#goToNextCommand", "Go to Next Command<keybinding:{0}> in the accessible view", &["workbench.action.terminal.accessibleBufferGoToNextCommand"])),
-                format!("- {}", localize_args("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#goToPreviousCommand", "Go to Previous Command<keybinding:{0}> in the accessible view", &["workbench.action.terminal.accessibleBufferGoToPreviousCommand"])),
-                format!("- {}", localize_args("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#goToSymbol", "Go to Symbol<keybinding:{0}>", &["editor.action.accessibleViewGoToSymbol"])),
-                format!("- {}", localize_args("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#runRecentCommand", "Run Recent Command<keybinding:{0}>", &["workbench.action.terminal.runRecentCommand"])),
-                format!("- {}", localize_args("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#goToRecentDirectory", "Go to Recent Directory<keybinding:{0}>", &["workbench.action.terminal.goToRecentDirectory"])),
-            ]),
-            false => content.push(localize_key(Some("vs/workbench/contrib/terminalContrib/accessibility/browser/terminalAccessibilityHelp#noShellIntegration"), "Shell integration is not enabled. Some accessibility features may not be available.").into_owned()),
-        }
-        content.join("\n")
-    }
-
     /// `_accessibleViewHelpDialogContent`.
     fn accessible_view_help_dialog_content(&self, provider: Provider) -> String {
         let mut hint = localize_key(Some("vs/workbench/contrib/accessibility/browser/accessibleView#intro"), "In the accessible view, you can:\n").into_owned();
@@ -668,7 +544,6 @@ impl Workbench {
                 Some(model_id) => self.focus_code_editor(model_id, window, cx),
                 None => window.focus(&self.editor_focus, cx),
             },
-            Provider::Terminal(_) | Provider::TerminalHelp(_) => window.focus(&self.terminal_view.focus, cx),
             Provider::ExtensionHelp(view) if self.tree_views.views.iter().any(|contributed| contributed.id == view) => self.open_tree_view(view, true, window, cx),
             Provider::ExtensionHelp(view) => self.open_webview_view(view, false, window, cx),
             Provider::CustomEditorHelp(_) => {
@@ -1288,9 +1163,6 @@ mod tests {
             assert!(workbench.accessible_view_help_dialog_content(provider).contains("Poprzednie<keybinding:editor.action.accessibleViewPrevious>, następne<keybinding:editor.action.accessibleViewNext>."));
             assert!(workbench.screen_reader_mode_hint(Provider::Editor).starts_with("Czytnik wyłączony.\n"));
             assert!(workbench.editor_accessibility_help().starts_with("Edytor kodu."));
-            let terminal = workbench.terminal_accessibility_help(0);
-            assert!(terminal.contains("Otwórz terminal<keybinding:workbench.action.terminal.focusAccessibleBuffer>."));
-            assert!(terminal.contains("Ustaw terminal.integrated.focusAfterRun."));
         });
     }
 
@@ -1518,44 +1390,5 @@ mod tests {
         assert_eq!(state(cx).0.unwrap().0, Provider::Editor);
     }
 
-    /// The terminal's accessible view: its buffer with the cursor on the last line, command navigation, the
-    /// terminal help as its help, and Escape back to the terminal.
-    #[gpui::test]
-    fn the_terminal_buffer_shows_in_the_accessible_view(cx: &mut gpui::TestAppContext) {
-        use std::path::Path;
-        let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
-        let themes = exthost::scan::scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
-        let theme = crate::theme::load_theme(&[themes], "Dark Modern").unwrap();
-        let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, crate::languages::Languages::new(&[]), crate::default_settings(), crate::host_sync::HostSync::new(std::sync::mpsc::channel().0), cx));
-        cx.update(|window, _| window.activate_window());
-        let command = |name: &str| format!("\x1b]633;A\x07$ \x1b]633;B\x07{name}\r\n\x1b]633;C\x07out\r\n\x1b]633;D;0\x07");
-        workbench.update_in(cx, |workbench, window, cx| {
-            let launch = crate::terminal::ShellLaunchConfig { extension_pty: true, cwd: std::env::temp_dir(), ..Default::default() };
-            let id = workbench.add_terminal(launch, None, window, cx);
-            let colors = crate::terminal::colors::TerminalColors::new(&workbench.theme);
-            let instance = workbench.terminal_view.instance_mut(id).unwrap();
-            instance.process(format!("{}{}\x1b]633;A\x07$ ", command("a"), command("b")).as_bytes(), &colors);
-            window.focus(&workbench.terminal_view.focus, cx);
-            drop(workbench.execute_command("editor.action.accessibleView", Vec::new(), window, cx));
-        });
-        let shown = |cx: &mut gpui::VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.accessibility.view.shown.as_ref().map(|shown| (shown.provider, shown.help, shown.lines.clone(), shown.selection.head.line)));
-        let (provider, help, lines, line) = shown(cx).unwrap();
-        assert_eq!((provider.id(), help, lines.as_slice(), line), ("terminal", false, ["$ a", "out", "$ b", "out", "$"].map(str::to_owned).as_slice(), 4));
-        let run = |cx: &mut gpui::VisualTestContext, command: &str| workbench.update_in(cx, |workbench, window, cx| drop(workbench.execute_command(command, Vec::new(), window, cx)));
-        run(cx, "workbench.action.terminal.accessibleBufferGoToPreviousCommand");
-        assert_eq!(shown(cx).unwrap().3, 2);
-        run(cx, "workbench.action.terminal.accessibleBufferGoToPreviousCommand");
-        assert_eq!(shown(cx).unwrap().3, 0);
-        run(cx, "workbench.action.terminal.accessibleBufferGoToNextCommand");
-        assert_eq!(shown(cx).unwrap().3, 2);
-        run(cx, "editor.action.accessibilityHelp");
-        let (_, help, lines, _) = shown(cx).unwrap();
-        assert!(help && lines.iter().any(|line| line.starts_with("The Focus Accessible Terminal View command")), "{lines:#?}");
-        assert!(lines.iter().any(|line| line.starts_with("The terminal has a feature called shell integration")));
-        cx.simulate_keystrokes("escape");
-        assert!(!shown(cx).unwrap().1, "Escape leaves the help for the buffer");
-        cx.simulate_keystrokes("escape");
-        let terminal_focused = workbench.update_in(cx, |workbench, window, _| workbench.terminal_view.focus.is_focused(window));
-        assert!(shown(cx).is_none() && terminal_focused);
-    }
+
 }

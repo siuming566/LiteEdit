@@ -134,110 +134,6 @@ impl Workbench {
         }
     }
 
-    pub(super) fn register_testing_commands(&mut self) {
-        self.commands.register("workbench.view.testing", |workbench, _, window, cx| {
-            workbench.open_testing_view(true, window, cx);
-            Outcome::done()
-        });
-        self.register_testing_continuous_commands();
-        self.register_testing_profile_commands();
-        self.register_test_item_commands();
-        self.register_testing_gutter_commands();
-        self.register_testing_results_commands();
-        self.register_testing_coverage_commands();
-        self.register_testing_filter_commands();
-        self.commands.register("workbench.view.extension.test", |workbench, args, window, cx| workbench.execute_command("workbench.view.testing", args, window, cx));
-        for (id, group) in [("testing.runAll", GROUP_RUN), ("testing.debugAll", GROUP_DEBUG), ("testing.coverageAll", GROUP_COVERAGE)] {
-            self.commands.register(id, move |workbench, _, window, cx| {
-                let roots = workbench.testing.collection.roots.clone();
-                workbench.run_or_notify(&roots, group, window, cx);
-                Outcome::done()
-            });
-        }
-        // `ExecuteSelectedAction`: the view title's run of the tests the explorer shows.
-        for (id, group) in [("testing.runSelected", GROUP_RUN), ("testing.debugSelected", GROUP_DEBUG), ("testing.coverageSelected", GROUP_COVERAGE)] {
-            self.commands.register(id, move |workbench, _, window, cx| {
-                let (include, exclude) = workbench.testing_include_exclude(group, None);
-                workbench.run_tests(&include, Some(&exclude), group, window, cx);
-                cx.notify();
-                Outcome::done()
-            });
-        }
-        for (id, group) in [("testing.runCurrentFile", GROUP_RUN), ("testing.debugCurrentFile", GROUP_DEBUG), ("testing.coverageCurrentFile", GROUP_COVERAGE)] {
-            self.commands.register(id, move |workbench, _, window, cx| {
-                let Some(path) = workbench.editors.active().map(|editor| editor.document().path.to_string_lossy().into_owned()) else { return Outcome::done() };
-                let tests = workbench.top_tests_in_file(&path);
-                workbench.run_or_notify(&tests, group, window, cx);
-                Outcome::done()
-            });
-        }
-        for (id, group) in [("testing.runAtCursor", GROUP_RUN), ("testing.debugAtCursor", GROUP_DEBUG), ("testing.coverageAtCursor", GROUP_COVERAGE)] {
-            self.commands.register(id, move |workbench, _, window, cx| {
-                let Some(editor) = workbench.editors.active() else { return Outcome::done() };
-                let line = editor.selections[0].head.line as u32 + 1;
-                let tests = workbench.tests_at_line(&editor.document().path.to_string_lossy(), line);
-                workbench.run_or_notify(&tests, group, window, cx);
-                Outcome::done()
-            });
-        }
-        for (id, group) in [("testing.runTest", GROUP_RUN), ("testing.debugTest", GROUP_DEBUG)] {
-            self.commands.register(id, move |workbench, args, window, cx| {
-                let ids: Vec<String> = args.iter().filter_map(|arg| arg.as_str().or(arg["id"].as_str()).map(str::to_owned)).collect();
-                workbench.run_or_notify(&ids, group, window, cx);
-                Outcome::done()
-            });
-        }
-        // `vscode.runTestsById`-style entry testing.contribution.ts registers for `runTests` of a test id list.
-        self.commands.register("vscode.runTestsById", |workbench, args, window, cx| {
-            let group = args.first().and_then(Value::as_u64).unwrap_or(GROUP_RUN);
-            let ids: Vec<String> = args.iter().skip(1).filter_map(|arg| arg.as_str().map(str::to_owned)).collect();
-            Outcome::Ready(Ok(json!(workbench.run_tests(&ids, None, group, window, cx))))
-        });
-        self.commands.register("testing.cancelRun", |workbench, _, _, _| {
-            workbench.cancel_test_runs();
-            Outcome::done()
-        });
-        self.commands.register("testing.refreshTests", |workbench, args, _, cx| {
-            let mut controllers: Vec<String> = super::testing_item_menu::test_ids(&args).iter().map(|id| crate::testing::root_id(id).to_owned()).collect();
-            controllers.sort();
-            controllers.dedup();
-            workbench.refresh_tests(&controllers, cx);
-            Outcome::done()
-        });
-        self.commands.register("testing.cancelTestRefresh", |workbench, _, _, cx| {
-            workbench.testing.refreshes.clear();
-            cx.notify();
-            Outcome::done()
-        });
-        self.commands.register("testing.clearTestResults", |workbench, _, _, cx| {
-            workbench.testing.results.retain(|result| result.completed_at.is_none());
-            cx.notify();
-            Outcome::done()
-        });
-        self.commands.register("testing.showMostRecentOutput", |workbench, _, _, cx| {
-            workbench.open_panel_view(TEST_RESULTS_VIEW_ID, cx);
-            Outcome::done()
-        });
-        self.commands.register("testing.searchForTestExtension", |workbench, _, window, cx| workbench.execute_command("workbench.extensions.search", vec![json!("@category:\"testing\"")], window, cx));
-        self.commands.register("testing.collapseAll", |workbench, _, _, cx| {
-            workbench.testing_view.expanded.clear();
-            cx.notify();
-            Outcome::done()
-        });
-        for (id, key, value) in [
-            ("testing.viewAsList", VIEW_MODE_KEY, "list"),
-            ("testing.viewAsTree", VIEW_MODE_KEY, "true"),
-            ("testing.sortByStatus", VIEW_SORTING_KEY, SORT_BY_STATUS),
-            ("testing.sortByLocation", VIEW_SORTING_KEY, SORT_BY_LOCATION),
-            ("testing.sortByDuration", VIEW_SORTING_KEY, SORT_BY_DURATION),
-        ] {
-            self.commands.register(id, move |workbench, _, _, cx| {
-                workbench.workspace_storage.lock().unwrap().set(key, value.to_owned());
-                cx.notify();
-                Outcome::done()
-            });
-        }
-    }
 
     /// The command's tests, else testExplorerActions.ts's "No tests found here" notification.
     pub(super) fn run_or_notify(&mut self, ids: &[String], group: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -247,14 +143,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The tests of the file that have no ancestor in it: what Run Tests in Current File runs.
-    fn top_tests_in_file(&self, path: &str) -> Vec<String> {
-        let collection = &self.testing.collection;
-        let in_file: HashSet<&str> = collection.items.values().filter(|item| item.path().as_deref() == Some(path)).map(|item| item.id.as_str()).collect();
-        let mut ids: Vec<String> = in_file.iter().filter(|id| crate::testing::parent_id(id).is_none_or(|parent| !in_file.contains(parent))).map(|id| id.to_string()).collect();
-        ids.sort();
-        ids
-    }
 
     /// testingDecorations.ts: the tests whose range starts on the line; the innermost at the cursor runs.
     pub(super) fn tests_at_line(&self, path: &str, line: u32) -> Vec<String> {
@@ -274,7 +162,6 @@ impl Workbench {
         }
     }
 
-    pub(super) fn test_output_changed(&mut self, _run: &str) {}
 
     /// `openOnTestFailure` opens the results when a run ends with a failure.
     pub(super) fn test_run_finished(&mut self, run: &str, cx: &mut Context<Self>) {
@@ -284,31 +171,7 @@ impl Workbench {
         }
     }
 
-    /// testing.contribution.ts registers the Test Results container in the panel at order 3, `hideIfEmpty`: its
-    /// view's `when` is `testing.hasAnyResults`.
-    pub(super) fn register_test_results_panel_view(&mut self) {
-        self.register_panel_view(PanelView {
-            id: TEST_RESULTS_VIEW_ID,
-            view_id: "workbench.panel.testResults.view",
-            title: super::tree_view::static_id(&crate::nls::localize_key(Some("vs/workbench/contrib/testing/browser/testing.contribution#testResultsPanelName"), "Test Results")),
-            open: |workbench, _, cx| workbench.open_panel_view(TEST_RESULTS_VIEW_ID, cx),
-            render: |workbench, window, cx| workbench.test_results_body(window, cx).into_any_element(),
-            actions: |_, _, _| gpui::Empty.into_any_element(),
-            visible: |workbench| !workbench.testing.results.is_empty(),
-            badge: |_| None,
-        });
-    }
 
-    /// `openView(Testing.ExplorerViewId, focus)`: `TestingExplorerView.focus` gives the focus back to the tree or
-    /// the filter box, whichever had it last.
-    pub(super) fn open_testing_view(&mut self, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_view_container(super::view_locations::TESTING_CONTAINER, cx);
-        if focus {
-            let view = &self.testing_view;
-            let target = if view.last_focus_tree.get() { view.tree_focus.clone() } else { view.filter.focus.clone() };
-            window.focus(&target, cx);
-        }
-    }
 
     /// Whether Testing has a view: the Test Explorer once a controller registers (its `when` is
     /// `testing.providerCount > 0`), or a view contributed to `test`.

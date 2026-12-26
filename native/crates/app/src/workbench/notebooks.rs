@@ -26,84 +26,8 @@ use crate::notebook::{self, Applied, CELL_SCHEME, NOTEBOOK_EDITOR_SCHEME, NewCel
 
 type NotebookResult = Result<Value, Value>;
 
-/// `CellExecutionUpdateType`.
-const UPDATE_OUTPUT: u64 = 1;
-const UPDATE_OUTPUT_ITEMS: u64 = 2;
-const UPDATE_EXECUTION_STATE: u64 = 3;
-/// mainThreadDocuments.ts `BoundModelReferenceCollection` `_maxAge`.
-const HOST_REFERENCE_AGE: std::time::Duration = std::time::Duration::from_secs(3 * 60);
 
 impl Workbench {
-    pub(crate) fn handle_notebook_request(&mut self, proxy: &str, method: &str, args: &[Value], window: &mut Window, cx: &mut Context<Self>) -> Outcome {
-        let null = Value::Null;
-        let arg = |index: usize| args.get(index).unwrap_or(&null);
-        let handle = arg(0).as_u64().unwrap_or_default();
-        match (proxy, method) {
-            ("MainThreadNotebook", "$registerNotebookSerializer") => {
-                self.register_notebook_serializer(handle, arg(2).as_str().unwrap_or_default(), arg(3).clone(), arg(4).clone());
-                Outcome::done()
-            }
-            ("MainThreadNotebook", "$registerNotebookCellStatusBarItemProvider") => {
-                self.register_cell_status_bar_provider(handle, arg(1).as_u64(), arg(2).as_str().unwrap_or_default().to_owned(), cx);
-                Outcome::done()
-            }
-            ("MainThreadNotebook", "$unregisterNotebookCellStatusBarItemProvider") => {
-                self.unregister_cell_status_bar_provider(handle, cx);
-                Outcome::done()
-            }
-            ("MainThreadNotebook", "$emitCellStatusBarEvent") => {
-                self.cell_status_bar_event(handle, cx);
-                Outcome::done()
-            }
-            ("MainThreadNotebook", "$unregisterNotebookSerializer") => {
-                self.host.notebooks.serializers.retain(|serializer| serializer.handle != handle);
-                Outcome::done()
-            }
-            ("MainThreadNotebook", _) => Outcome::done(),
-            ("MainThreadNotebookDocuments", "$tryCreateNotebook") => self.try_create_notebook(arg(0).clone(), cx),
-            ("MainThreadNotebookDocuments", "$tryOpenNotebook") => self.try_open_notebook(arg(0).clone(), cx),
-            ("MainThreadNotebookDocuments", "$trySaveNotebook") => {
-                let saved = self.save_notebook(&notebook::uri_string(arg(0)), cx);
-                let (sender, receiver) = oneshot::channel();
-                cx.background_executor()
-                    .spawn(async move {
-                        let _ = sender.send(Ok(json!(saved.await.unwrap_or(false))));
-                    })
-                    .detach();
-                Outcome::Pending(receiver)
-            }
-            ("MainThreadNotebookEditors", "$tryShowNotebookDocument") if arg(1) == super::repl_notebook::VIEW_TYPE => self.show_repl(arg(0).clone(), arg(2).clone(), window, cx),
-            ("MainThreadNotebookEditors", "$tryShowNotebookDocument") => self.try_show_notebook(arg(0).clone(), arg(2).clone(), window, cx),
-            ("MainThreadNotebookEditors", "$tryRevealRange") => {
-                let Some(tab) = self.host.notebooks.editors.iter().find(|editor| Some(editor.id.as_str()) == arg(0).as_str()).map(|editor| editor.tab_model_id) else { return Outcome::done() };
-                let reveal = match arg(2).as_u64() {
-                    Some(1) => CellReveal::Center,
-                    Some(2) => CellReveal::CenterIfOutside,
-                    Some(3) => CellReveal::Top,
-                    _ => CellReveal::InView,
-                };
-                let (start, end) = (arg(1)["start"].as_u64().unwrap_or_default() as usize, arg(1)["end"].as_u64().unwrap_or_default() as usize);
-                self.reveal_notebook_cells(tab, start, end, reveal, cx);
-                Outcome::done()
-            }
-            ("MainThreadNotebookEditors", "$trySetSelections") => {
-                let selections = cell_ranges(arg(1));
-                if let Some(editor) = self.host.notebooks.editors.iter_mut().find(|editor| Some(editor.id.as_str()) == arg(0).as_str()) {
-                    editor.focus = selections.first().map_or(0, |range| range.0);
-                    editor.selections = selections;
-                }
-                self.editors_changed(cx);
-                Outcome::done()
-            }
-            ("MainThreadNotebookKernels", method) => self.handle_kernel_request(method, args, cx),
-            ("MainThreadNotebookRenderers", "$postMessage") => {
-                let editor_id = arg(0).as_str().map(str::to_owned);
-                let message = json!({ "__vscode_notebook_message": true, "type": "customRendererMessage", "rendererId": arg(1), "message": arg(2) });
-                Outcome::Ready(Ok(json!(self.post_to_notebook_webviews(message, |editor| editor_id.as_ref().is_none_or(|id| *id == editor.id)))))
-            }
-            _ => Outcome::done(),
-        }
-    }
 
     pub(super) fn register_notebook_commands(&mut self) {
         self.commands.register("notebook.cell.changeLanguage", |workbench, args, window, cx| {
@@ -203,84 +127,9 @@ impl Workbench {
         });
     }
 
-    fn register_notebook_serializer(&mut self, handle: u64, view_type: &str, options: Value, registration: Value) {
-        self.host.notebooks.serializers.push(Serializer { handle, view_type: view_type.to_owned(), options, registration });
-    }
 
-    /// `$tryCreateNotebook`: an untitled notebook, with the content given (dirty) or what its serializer makes of
-    /// nothing.
-    fn try_create_notebook(&mut self, options: Value, cx: &mut Context<Self>) -> Outcome {
-        let view_type = options["viewType"].as_str().unwrap_or_default().to_owned();
-        let Some(ending) = self.notebook_types().iter().find(|kind| kind.view_type == view_type).map(NotebookType::file_ending) else {
-            return Outcome::error(format!("UNKNOWN notebook type: {view_type}"));
-        };
-        let uri = (1..).map(|counter| notebook::untitled_uri(counter, &ending, &view_type)).find(|uri| self.host.notebooks.model(&notebook::uri_string(uri)).is_none()).expect("a free name");
-        let content = options.get("content").filter(|content| !content.is_null()).cloned();
-        // The untitled model stays until it is disposed: a save as lets it go (`replace_notebook_editor`).
-        self.host.notebooks.held.push(notebook::uri_string(&uri));
-        let (sender, receiver) = oneshot::channel();
-        cx.spawn(async move |workbench, cx| {
-            let created = resolve_notebook(&workbench, cx, uri.clone(), view_type, content, false).await;
-            let _ = sender.send(created.map(|_| uri));
-        })
-        .detach();
-        Outcome::Pending(receiver)
-    }
 
-    /// `$tryOpenNotebook`: the model of the resource, read and deserialized when there is none; the host holds it.
-    fn try_open_notebook(&mut self, uri: Value, cx: &mut Context<Self>) -> Outcome {
-        let view_type = match self.notebook_view_type(&uri) {
-            Ok(view_type) => view_type,
-            Err(error) => return Outcome::Ready(Err(error)),
-        };
-        let key = notebook::uri_string(&uri);
-        // `BoundModelReferenceCollection.add`: the host's reference goes after three minutes.
-        self.host.notebooks.held.push(key.clone());
-        let expiring = key.clone();
-        cx.spawn(async move |workbench, cx| {
-            cx.background_executor().timer(HOST_REFERENCE_AGE).await;
-            let _ = workbench.update(cx, |workbench, cx| {
-                let held = &mut workbench.host.notebooks.held;
-                if let Some(index) = held.iter().position(|held| *held == expiring) {
-                    held.remove(index);
-                }
-                workbench.editors_changed(cx);
-            });
-        })
-        .detach();
-        if self.host.notebooks.model(&key).is_some() {
-            return Outcome::Ready(Ok(uri));
-        }
-        let (sender, receiver) = oneshot::channel();
-        cx.spawn(async move |workbench, cx| {
-            let result = resolve_notebook(&workbench, cx, uri.clone(), view_type, None, false).await;
-            if result.is_err() {
-                let _ = workbench.update(cx, |workbench, _| workbench.host.notebooks.held.retain(|held| *held != key));
-            }
-            let _ = sender.send(result.map(|_| uri));
-        })
-        .detach();
-        Outcome::Pending(receiver)
-    }
 
-    /// `validateResourceViewType`: the open notebook's type, else the contributed type of the resource
-    /// (exclusive, then default, then any).
-    fn notebook_view_type(&self, uri: &Value) -> Result<String, Value> {
-        if uri["scheme"] == CELL_SCHEME {
-            return Err(serialized_error(&format!("CANNOT open a cell-uri as notebook. Tried with {}", notebook::uri_string(uri))));
-        }
-        if let Some(model) = self.host.notebooks.model(&notebook::uri_string(uri)) {
-            return Ok(model.view_type.clone());
-        }
-        let (scheme, path) = uri_parts(uri)?;
-        let types = self.notebook_types();
-        let matching: Vec<&NotebookType> = types.iter().filter(|kind| kind.matches(scheme, &path)).collect();
-        let pick = matching.iter().find(|kind| kind.priority == "exclusive").or(matching.iter().find(|kind| kind.priority == "default")).or(matching.first());
-        match pick {
-            Some(kind) => Ok(kind.view_type.clone()),
-            None => Err(serialized_error(&format!("Missing viewType for '{}'", notebook::uri_string(uri)))),
-        }
-    }
 
     /// The notebook types of `contributes.notebooks` and of serializers registered with their own data.
     fn notebook_types(&self) -> Vec<NotebookType> {
@@ -662,13 +511,6 @@ impl Workbench {
         .detach();
     }
 
-    /// `$tryShowNotebookDocument`: the notebook's editor in the group of `position`, opened when that group has none.
-    fn try_show_notebook(&mut self, uri: Value, options: Value, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
-        match self.notebook_view_type(&uri) {
-            Ok(view_type) => self.open_notebook(uri, view_type, options, window, cx),
-            Err(error) => Outcome::Ready(Err(error)),
-        }
-    }
 
     pub(super) fn is_notebook_type(&self, view_type: &str) -> bool {
         self.notebook_types().iter().any(|kind| kind.view_type == view_type)
@@ -1116,112 +958,8 @@ impl Workbench {
         drop(self.host.call("ExtHostNotebookKernels", "$cancelCells", vec![json!(kernel), uri.clone(), json!(running)]));
     }
 
-    fn handle_kernel_request(&mut self, method: &str, args: &[Value], cx: &mut Context<Self>) -> Outcome {
-        let null = Value::Null;
-        let arg = |index: usize| args.get(index).unwrap_or(&null);
-        let handle = arg(0).as_u64().unwrap_or_default();
-        match method {
-            "$addKernel" => {
-                for association in self.host.notebooks.kernels.add(handle, arg(1)) {
-                    self.host.send("ExtHostNotebookKernels", "$acceptNotebookAssociation", association_args(&association));
-                }
-                Outcome::done()
-            }
-            "$updateKernel" => {
-                self.host.notebooks.kernels.update(handle, arg(1));
-                Outcome::done()
-            }
-            "$removeKernel" => {
-                for association in self.host.notebooks.kernels.remove(handle) {
-                    self.host.send("ExtHostNotebookKernels", "$acceptNotebookAssociation", association_args(&association));
-                }
-                Outcome::done()
-            }
-            "$receiveVariable" => {
-                if let Some(collected) = arg(0).as_str().and_then(|id| self.host.notebooks.kernels.variable_requests.get_mut(id)) {
-                    collected.push(arg(1).clone());
-                }
-                Outcome::done()
-            }
-            "$updateNotebookPriority" => {
-                self.host.notebooks.kernels.update_priority(handle, &notebook::uri_string(arg(1)), arg(2).as_i64());
-                Outcome::done()
-            }
-            "$createExecution" => Outcome::Ready(self.create_execution(handle, arg(1).as_str().unwrap_or_default(), arg(2), arg(3).as_u64().unwrap_or_default(), cx)),
-            "$updateExecution" => {
-                self.update_execution(handle, arg(1), cx);
-                Outcome::done()
-            }
-            "$completeExecution" => {
-                if let Some(execution) = self.host.notebooks.kernels.executions.remove(&handle) {
-                    self.complete_cell_execution(&execution.notebook, execution.cell_handle, arg(1), cx);
-                    self.scroll_interactive_to_executed(&execution.notebook, execution.cell_handle, cx);
-                    self.init_notebook_variables_view(Some(&execution.notebook), cx);
-                    self.notebook_variables_changed(&execution.notebook, true, cx);
-                }
-                Outcome::done()
-            }
-            "$variablesUpdated" => {
-                self.notebook_variables_changed(&notebook::uri_string(arg(0)), true, cx);
-                Outcome::done()
-            }
-            "$postMessage" => {
-                let editor_id = arg(1).as_str().map(str::to_owned);
-                let message = json!({ "__vscode_notebook_message": true, "type": "customKernelMessage", "message": arg(2) });
-                let notebooks = &self.host.notebooks;
-                let bound: Vec<String> = notebooks.models.iter().filter(|model| notebooks.kernels.matching(&model.view_type, &model.uri_string()).1.is_some_and(|kernel| kernel.handle == handle)).map(NotebookModel::uri_string).collect();
-                Outcome::Ready(Ok(json!(self.post_to_notebook_webviews(message, |editor| bound.contains(&editor.notebook) && editor_id.as_ref().is_none_or(|id| *id == editor.id)))))
-            }
-            _ => Outcome::done(),
-        }
-    }
 
-    /// `$createExecution`: only the notebook's bound kernel may run its cells.
-    fn create_execution(&mut self, handle: u64, controller_id: &str, uri: &Value, cell_handle: u64, cx: &mut Context<Self>) -> NotebookResult {
-        let key = notebook::uri_string(uri);
-        let model = self.host.notebooks.model(&key).ok_or_else(|| serialized_error(&format!("Notebook not found: {key}")))?;
-        let (_, selected) = self.host.notebooks.kernels.matching(&model.view_type, &key);
-        let selected = selected.map(|kernel| kernel.id.clone());
-        if selected.as_deref() != Some(controller_id) {
-            return Err(serialized_error(&format!("Kernel is not selected: {} !== {controller_id}", selected.unwrap_or_else(|| "undefined".into()))));
-        }
-        if self.host.notebooks.kernels.start_cell(&key, cell_handle) {
-            self.initialize_cell_execution(&key, cell_handle, cx);
-        }
-        let execution = notebook::kernels::Execution { notebook: key.clone(), cell_handle, state: ExecutionState::Pending };
-        self.host.notebooks.kernels.executions.insert(handle, execution);
-        self.scroll_interactive_to_executed(&key, cell_handle, cx);
-        self.init_notebook_variables_view(Some(&key), cx);
-        self.notebook_variables_changed(&key, false, cx);
-        Ok(Value::Null)
-    }
 
-    /// `$updateExecution`: outputs and the execution state as edits of the cell (`updateToEdit`).
-    fn update_execution(&mut self, handle: u64, updates: &Value, cx: &mut Context<Self>) {
-        let Some(execution) = self.host.notebooks.kernels.executions.get_mut(&handle) else { return };
-        let (key, cell_handle) = (execution.notebook.clone(), execution.cell_handle);
-        let mut edits = Vec::new();
-        for update in updates.as_array().into_iter().flatten() {
-            match update["editType"].as_u64() {
-                Some(UPDATE_OUTPUT) => edits.push(json!({ "editType": 2, "handle": update["cellHandle"], "append": update["append"], "outputs": update["outputs"] })),
-                Some(UPDATE_OUTPUT_ITEMS) => edits.push(json!({ "editType": 7, "outputId": update["outputId"], "append": update["append"], "items": update["items"] })),
-                Some(UPDATE_EXECUTION_STATE) => {
-                    execution.state = ExecutionState::Executing;
-                    let mut internal = serde_json::Map::new();
-                    for key in ["executionOrder", "runStartTime"] {
-                        if let Some(value) = update.get(key) {
-                            internal.insert(key.into(), value.clone());
-                        }
-                    }
-                    edits.push(json!({ "editType": 9, "handle": cell_handle, "internalMetadata": internal }));
-                }
-                _ => {}
-            }
-        }
-        if self.host.notebooks.model(&key).is_some_and(|model| model.index_of_handle(cell_handle).is_some()) {
-            let _ = self.apply_notebook_edits(&key, &edits, cx);
-        }
-    }
 
     /// Opening a cell's URI as an editor shows its notebook (`vscode.open`, `showTextDocument` of a cell document).
     pub(super) fn show_notebook_of_cell(&mut self, cell_uri: &Value, options: &Value, window: &mut Window, cx: &mut Context<Self>) -> Option<NotebookResult> {
@@ -1408,28 +1146,7 @@ struct NotebookType {
 }
 
 impl NotebookType {
-    fn matches(&self, scheme: &str, path: &Path) -> bool {
-        let Some(matcher) = super::custom_editors::resource_matcher(scheme, path) else { return false };
-        let pattern_matches = |pattern: &Value| pattern.as_str().is_some_and(|pattern| !pattern.is_empty() && matcher(pattern));
-        self.selectors.iter().any(|(include, exclude)| match include {
-            Value::Object(object) => pattern_matches(&object["include"]) && !pattern_matches(&object["exclude"]),
-            include => pattern_matches(include) && !pattern_matches(exclude),
-        })
-    }
 
-    /// `NotebookProviderInfo.possibleFileEnding`: `.ext` of the first selector shaped like `*.ext`.
-    fn file_ending(&self) -> String {
-        for (include, _) in &self.selectors {
-            let pattern = include.as_str().or(include["include"].as_str()).unwrap_or_default();
-            if let Some((_, ending)) = pattern.rsplit_once("*.")
-                && !ending.is_empty()
-                && ending.chars().all(|c| c.is_alphanumeric() || c == '_')
-            {
-                return format!(".{ending}");
-            }
-        }
-        String::new()
-    }
 
     /// `_resolveNotebookContentProvider`'s entry.
     fn info(&self) -> Value {

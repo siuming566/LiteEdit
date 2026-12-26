@@ -13,45 +13,6 @@ use crate::notifications::Severity;
 use crate::update::State;
 
 impl Workbench {
-    pub fn register_update_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let service = crate::update::service(cx);
-        self.update_state = service.read(cx).state().clone();
-        self.update_title_bar_state_changed(window, cx);
-        cx.subscribe_in(&service, window, |workbench, _, state, window, cx| workbench.update_state_changed(state, window, cx)).detach();
-        self.start_unattended_restart(window, cx);
-        for id in ["update.check", "update.checkForUpdate"] {
-            self.commands.register(id, |_, _, _, cx| {
-                crate::update::service(cx).update(cx, |service, cx| service.check_for_updates(true, cx));
-                Outcome::done()
-            });
-        }
-        self.commands.register("update.downloadNow", |_, _, _, cx| {
-            crate::update::service(cx).update(cx, |service, cx| service.download_update(true, cx));
-            Outcome::done()
-        });
-        // The disabled menu items' commands, and applyUpdate, which does nothing on macOS.
-        for id in ["update.checking", "update.downloading", "update.install", "update.installUpdate"] {
-            self.commands.register(id, |_, _, _, _| Outcome::done());
-        }
-        // update.ts: a stable build only; the menu item is menus.rs'.
-        if crate::product::is_stable() {
-            self.commands.register("update.showUpdateReleaseNotes", |workbench, _, window, cx| {
-                let State::Ready { update, .. } = &workbench.update_state else { return Outcome::done() };
-                let version = update.product_version.clone();
-                if version.is_empty() {
-                    return Outcome::done();
-                }
-                // `showReleaseNotes`: the notes editor, else the release notes in the browser, as ShowCurrentReleaseNotesAction.
-                workbench.execute_command("update.showCurrentReleaseNotes", vec![version.into()], window, cx)
-            });
-        }
-        for id in ["update.restart", "update.restartToUpdate"] {
-            self.commands.register(id, |_, _, window, cx| {
-                quit_and_install(window, cx);
-                Outcome::done()
-            });
-        }
-    }
 
     /// Hands `update.mode` and `update.releaseChannel` to the service on every render, as `onDidChangeConfiguration`
     /// reconfigures upstream's; the service ignores an unchanged mode.
@@ -62,27 +23,6 @@ impl Workbench {
         service.update(cx, |service, cx| service.reconfigure(mode.as_str().unwrap_or("default"), channel.as_str().unwrap_or("latest"), cx));
     }
 
-    /// `onUpdateStateChange`, then the title bar entry's `onStateChange`.
-    pub(super) fn update_state_changed(&mut self, state: &State, window: &mut Window, cx: &mut Context<Self>) {
-        self.update_state = state.clone();
-        // Shown by the window that had the focus last.
-        if let State::Idle { error: None, not_available: true } = state
-            && window.is_window_active()
-        {
-            drop(crate::dialog::show_message_box(
-                window,
-                crate::dialog::InTests::Refuse,
-                PromptLevel::Info,
-                &crate::nls::localize_key(Some("vs/workbench/contrib/update/browser/update#noUpdatesAvailable"), "There are currently no updates available."),
-                None,
-                &[&crate::nls::localize_key(Some("vs/platform/dialogs/common/dialogs#okButton"), "&&OK")],
-                None,
-                cx,
-            ));
-        }
-        self.update_title_bar_state_changed(window, cx);
-        cx.notify();
-    }
 
     /// `updateBadge` on the Manage item: 1 while an update waits, a progress badge while checking or downloading;
     /// its description joins the item's hover title. `UpdateGlobalActivityBadgeVisibleContext`: none while the title
@@ -104,66 +44,9 @@ impl Workbench {
         }
     }
 
-    /// `ProductContribution`: after an update to a new major or minor version, with `update.showReleaseNotes` on,
-    /// `update.showPostInstallInfo` off and no `--skip-release-notes`, the release notes editor; notes that cannot be
-    /// shown become a prompt that opens product.json `releaseNotesUrl`.
-    pub(crate) fn show_release_notes_after_update(&mut self, skip: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let current = crate::product::display_version();
-        let url = crate::product::get("releaseNotesUrl").as_str().filter(|_| !skip);
-        self.offer_release_notes(&current, url, window, cx);
-    }
 
-    fn offer_release_notes(&mut self, current: &str, url: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        const KEY: &str = "releaseNotes/lastVersion";
-        let last = self.application_storage.lock().unwrap().get(KEY).map(str::to_owned);
-        self.application_storage.lock().unwrap().set(KEY, current.to_owned());
-        let (Some(last), Some(url)) = (last, url) else { return };
-        let wanted = self.setting("update.showReleaseNotes") == true && self.setting("update.showPostInstallInfo") != true;
-        if !wanted || !is_major_minor_update(&last, &current) {
-            return;
-        }
-        let shown = self.show_release_notes(url, current.to_owned(), window, cx);
-        let (current, url) = (current.to_owned(), url.to_owned());
-        cx.spawn(async move |workbench, cx| {
-            if shown.await.is_ok() {
-                return;
-            }
-            let Ok(reply) = workbench.update(cx, |workbench, cx| {
-                let message = crate::nls::localize_args(
-                    "vs/workbench/contrib/update/browser/update#read the release notes",
-                    "Welcome to {0} v{1}! Would you like to read the Release Notes?",
-                    &[crate::product::name_long(), &current],
-                );
-                let reply = workbench.prompt_notification(Severity::Info, message, &[&crate::nls::localize_key(Some("vs/workbench/contrib/update/browser/update#releaseNotes"), "Release Notes")]);
-                cx.notify();
-                reply
-            }) else {
-                return;
-            };
-            if let Ok(Ok(choice)) = reply.await
-                && choice == 0
-            {
-                let _ = cx.update(|cx| cx.open_url(&url));
-            }
-        })
-        .detach();
-    }
 }
 
-/// `quitAndInstall`: Restarting, then every window's shutdown; a veto puts Ready back. The helper starts when the
-/// app quits (`UpdateService::install_on_quit`).
-pub(super) fn quit_and_install(window: &mut Window, cx: &mut Context<Workbench>) {
-    let service = crate::update::service(cx);
-    if !service.update(cx, |service, cx| service.begin_restart(cx)) {
-        return;
-    }
-    cx.spawn_in(window, async move |_, cx| {
-        if !quit_all_windows(cx).await {
-            let _ = service.update(cx, |service, cx| service.cancel_restart(cx));
-        }
-    })
-    .detach();
-}
 
 /// update.ts `isMajorMinorUpdate` over updateUtils.ts `tryParseVersion` (`major.minor.patch` at the start).
 pub(super) fn is_major_minor_update(before: &str, after: &str) -> bool {

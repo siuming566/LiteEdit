@@ -903,7 +903,6 @@ impl Workbench {
             super::problems_view::MARKERS_VIEW_ID => Some("workbench.actions.view.problems"),
             super::output_view::OUTPUT_VIEW_ID => Some("workbench.action.output.toggleOutput"),
             "workbench.panel.repl.view" => Some("workbench.debug.action.toggleRepl"),
-            "terminal" => Some("workbench.action.terminal.toggleTerminal"),
             _ => None,
         };
         // compositeBarActions.ts `computeTitle`: the name with its keybinding, then " - " and the badge's description.
@@ -1190,7 +1189,7 @@ fn filter_room(title: f32, tabs: f32, overflow: bool, other_actions: f32) -> f32
 pub(super) fn default_view_container(part: Part) -> Option<&'static str> {
     match part {
         Part::SideBar => Some(super::view_locations::EXPLORER_CONTAINER),
-        Part::Panel => Some(super::terminal_view::TERMINAL_VIEW_ID),
+        Part::Panel => Some(super::problems_view::MARKERS_CONTAINER_ID),
         _ => None,
     }
 }

@@ -284,22 +284,7 @@ impl Session {
         request
     }
 
-    /// `AbstractDebugAdapter.internalSend`: a response to the adapter takes the next sequence number too.
-    pub fn number(&mut self, mut message: Value) -> Value {
-        message["seq"] = json!(self.seq);
-        self.seq += 1;
-        message
-    }
 
-    /// A response for a request of ours: its `body`, or the error rawDebugSession.ts builds from it.
-    pub fn accept_response(&mut self, response: &Value) {
-        let Some(reply) = response["request_seq"].as_i64().and_then(|seq| self.pending.remove(&seq)) else { return };
-        let result = match response["success"] == true {
-            true => Ok(response["body"].clone()),
-            false => Err(response_error(response)),
-        };
-        let _ = reply.send(result);
-    }
 
     /// The adapter is gone: every request still waiting fails (rawDebugSession.ts `cancelPendingRequests`).
     pub fn cancel_pending(&mut self) {
@@ -326,87 +311,12 @@ impl Session {
         self.threads = next;
     }
 
-    /// `stopped` event: the thread (or all with `allThreadsStopped`) stops with the event's details.
-    pub fn stop_threads(&mut self, body: &Value) {
-        let thread_id = body["threadId"].as_i64();
-        let all = body["allThreadsStopped"] == true;
-        for thread in &mut self.threads {
-            if all || Some(thread.id) == thread_id {
-                thread.stopped = true;
-                thread.frames.clear();
-                thread.total_frames = None;
-                thread.stopped_details = if Some(thread.id) == thread_id || thread_id.is_none() { body.clone() } else { json!({ "reason": body["reason"] }) };
-            }
-        }
-    }
 
-    /// `continued` event or a step: the thread (or all) runs again and forgets its frames.
-    pub fn continue_threads(&mut self, thread_id: Option<i64>) {
-        for thread in self.threads.iter_mut().filter(|thread| thread_id.is_none_or(|id| id == thread.id)) {
-            thread.stopped = false;
-            thread.frames.clear();
-            thread.total_frames = None;
-            thread.stopped_details = Value::Null;
-        }
-    }
 
-    /// `loadedSource` event: `new`, `changed` and `removed` by path or reference.
-    pub fn accept_loaded_source(&mut self, body: &Value) {
-        let source = &body["source"];
-        let same = |known: &Value| known["path"] == source["path"] && known["sourceReference"] == source["sourceReference"];
-        match body["reason"].as_str() {
-            Some("removed") => self.loaded_sources.retain(|known| !same(known)),
-            Some("changed") => {
-                if let Some(known) = self.loaded_sources.iter_mut().find(|known| same(known)) {
-                    *known = source.clone();
-                }
-            }
-            _ => {
-                if !self.loaded_sources.iter().any(same) {
-                    self.loaded_sources.push(source.clone());
-                }
-            }
-        }
-    }
 }
 
-/// rawDebugSession.ts `send` error: the formatted `body.error` or the response `message`.
-pub fn response_error(response: &Value) -> Value {
-    let error = &response["body"]["error"];
-    let message = match error["format"].as_str() {
-        Some(format) => format_message(format, &error["variables"]),
-        None => response["message"].as_str().unwrap_or("").to_owned(),
-    };
-    json!({ "message": message, "showUser": error["showUser"] })
-}
 
-/// rawDebugSession.ts `formatPII`: `{name}` placeholders from `variables`, unknown names left as they are.
-fn format_message(format: &str, variables: &Value) -> String {
-    let mut result = String::new();
-    let mut rest = format;
-    while let Some(start) = rest.find('{') {
-        result.push_str(&rest[..start]);
-        let Some(end) = rest[start..].find('}') else { break };
-        let name = &rest[start + 1..start + end];
-        match variables[name].as_str() {
-            Some(value) => result.push_str(value),
-            None => result.push_str(&rest[start..start + end + 1]),
-        }
-        rest = &rest[start + end + 1..];
-    }
-    result.push_str(rest);
-    result
-}
 
-/// The repl's severity of an `output` event category (replModel.ts `appendToRepl` callers in debugSession.ts).
-pub fn output_severity(category: Option<&str>) -> Severity {
-    match category {
-        Some("stderr") => Severity::Error,
-        Some("console") => Severity::Warning,
-        Some("telemetry") => Severity::Ignore,
-        _ => Severity::Info,
-    }
-}
 
 /// replModel.ts `appendToRepl` of text: it continues the last output element while that one has no line end and
 /// the same severity and source; a repeat of the last whole line counts up instead (`ReplOutputElement.count`).
@@ -444,45 +354,6 @@ pub fn to_adapter_paths(message: &Value) -> Value {
     message
 }
 
-/// debugUtils.ts `convertToVSCPaths(message, false)`: the `UriComponents` of events and responses become paths.
-pub fn from_adapter_paths(message: &Value) -> Value {
-    let mut message = message.clone();
-    match message["type"].as_str() {
-        Some("event") => match message["event"].as_str().unwrap_or_default() {
-            "output" | "loadedSource" => uri_to_path(&mut message["body"]["source"]),
-            "breakpoint" => uri_to_path(&mut message["body"]["breakpoint"]["source"]),
-            _ => {}
-        },
-        Some("request") if message["command"] == "launchVSCode" => {
-            for arg in message["arguments"]["args"].as_array_mut().into_iter().flatten() {
-                uri_to_path(arg);
-            }
-        }
-        Some("response") if message["success"] == true => {
-            let command = message["command"].as_str().unwrap_or_default().to_owned();
-            let body = &mut message["body"];
-            let each = |list: &mut Value, key: Option<&str>| {
-                for item in list.as_array_mut().into_iter().flatten() {
-                    match key {
-                        Some(key) => uri_to_path(&mut item[key]),
-                        None => uri_to_path(item),
-                    }
-                }
-            };
-            match command.as_str() {
-                "stackTrace" => each(&mut body["stackFrames"], Some("source")),
-                "loadedSources" => each(&mut body["sources"], None),
-                "scopes" => each(&mut body["scopes"], Some("source")),
-                "setFunctionBreakpoints" | "setBreakpoints" => each(&mut body["breakpoints"], Some("source")),
-                "disassemble" => each(&mut body["instructions"], Some("location")),
-                "locations" => uri_to_path(&mut body["source"]),
-                _ => {}
-            }
-        }
-        _ => {}
-    }
-    message
-}
 
 /// `stringToUri`: an absolute path or a URI string, unless the source has a reference.
 fn path_to_uri(source: &mut Value) {
@@ -503,17 +374,6 @@ fn path_to_uri(source: &mut Value) {
     source["path"] = uri;
 }
 
-/// `uriToString`: a `file` URI becomes its fsPath, others their string.
-fn uri_to_path(source: &mut Value) {
-    if !source["path"].is_object() {
-        return;
-    }
-    let uri = source["path"].clone();
-    source["path"] = match uri["scheme"].as_str() {
-        Some("file") => json!(crate::uri::json_fs_path(&uri)),
-        _ => json!(crate::debug::uri_string(&uri)),
-    };
-}
 
 /// debugUtils.ts `isUriString`: a scheme of two or more characters.
 pub(crate) fn is_uri_scheme(scheme: &str) -> bool {

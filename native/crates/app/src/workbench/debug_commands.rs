@@ -8,7 +8,6 @@ use gpui::{Context, Window};
 use serde_json::{Value, json};
 
 use super::Workbench;
-use super::debug_task_runner::DebugTasks;
 use super::search_view::SideBarView;
 use crate::commands::Outcome;
 use crate::debug::BreakpointData;
@@ -19,244 +18,6 @@ pub const REPL_VIEW_ID: &str = "workbench.panel.repl.view";
 pub const VIEWLET_ID: &str = "workbench.view.debug";
 
 impl Workbench {
-    pub(super) fn register_debug_commands(&mut self) {
-        self.register_variable_menu_commands();
-        self.register_debug_memory_commands();
-        let start = |no_debug: bool| {
-            move |workbench: &mut Workbench, _: Vec<Value>, window: &mut Window, cx: &mut Context<Workbench>| {
-                if let Some((folder, name, debug_type)) = workbench.selected_dynamic() {
-                    workbench.start_dynamic(folder, name, debug_type, json!({ "noDebug": no_debug, "startedByUser": true }), window, cx);
-                    return Outcome::done();
-                }
-                let (folder, name) = workbench.selected_launch();
-                let target = name.map_or(Value::Null, Value::String);
-                Outcome::Pending(workbench.start_debugging(folder, target, json!({ "noDebug": no_debug, "startedByUser": true }), DebugTasks::PreLaunch, window, cx))
-            }
-        };
-        self.commands.register("workbench.action.debug.start", start(false));
-        self.commands.register("workbench.action.debug.run", start(true));
-        self.commands.register("debug.startFromConfig", |workbench, args, window, cx| {
-            let config = args.into_iter().next().unwrap_or_default();
-            Outcome::Pending(workbench.start_debugging(None, config, json!({}), DebugTasks::PreLaunch, window, cx))
-        });
-        // debugCommands.ts `debug.installAdditionalDebuggers`: the Extensions view searching the debuggers category.
-        self.commands.register("debug.installAdditionalDebuggers", |workbench, args, window, cx| {
-            let search = match args.first().and_then(Value::as_str) {
-                Some(query) => format!("@category:debuggers {query}"),
-                None => "@category:debuggers".to_owned(),
-            };
-            workbench.execute_command("workbench.extensions.search", vec![json!(search)], window, cx)
-        });
-        // debugCommands.ts FOCUS_SESSION_ID: the session, or its stopped or first child, and its frame's editor.
-        self.commands.register("workbench.action.debug.focusProcess", |workbench, args, window, cx| {
-            let Some(session) = args.first().and_then(Value::as_str) else { return Outcome::done() };
-            let session = workbench.resolve_child_session(&session);
-            let focus = workbench.debug.focus_target(Some(&session), None);
-            workbench.set_debug_focus(focus, super::debug_service::Reveal::PreservingFocus, window, cx);
-            Outcome::done()
-        });
-        self.commands.register("debug.openView", |workbench, _, _, cx| {
-            workbench.show_debug_view(cx);
-            Outcome::done()
-        });
-        self.commands.register(VIEWLET_ID, |workbench, _, _, cx| {
-            workbench.show_debug_view(cx);
-            Outcome::done()
-        });
-        // debugCommands.ts `stopHandler`: the context's or the focused session, the root of a child its parent manages; with none, all.
-        for (id, disconnect, suspend) in [("workbench.action.debug.stop", false, false), ("workbench.action.debug.disconnect", true, false), ("workbench.action.debug.disconnectAndSuspend", true, true)] {
-            self.commands.register(id, move |workbench, args, window, cx| {
-                let session = workbench.context_session(&args);
-                Outcome::Pending(workbench.stop_session(session, disconnect, suspend, window, cx))
-            });
-        }
-        self.commands.register("workbench.action.debug.restart", move |workbench, args, window, cx| {
-            let Some(mut session_id) = workbench.context_session(&args) else { return start(false)(workbench, args, window, cx) };
-            // The restart goes to the root parent unless the toolbar shows sub-sessions.
-            let show_sub_sessions = workbench.setting("debug.showSubSessionsInToolBar") == true;
-            while !show_sub_sessions
-                && let Some(session) = workbench.debug.session(&session_id)
-                && session.options["lifecycleManagedByParent"] == true
-                && let Some(parent) = session.parent.clone()
-            {
-                session_id = parent;
-            }
-            workbench.remove_repl_expressions(&session_id);
-            Outcome::Pending(workbench.restart_session(session_id, None, window, cx))
-        });
-        for (id, command, step) in [
-            ("workbench.action.debug.continue", "continue", false),
-            ("workbench.action.debug.stepOver", "next", true),
-            ("workbench.action.debug.stepInto", "stepIn", true),
-            ("workbench.action.debug.stepOut", "stepOut", true),
-            ("workbench.action.debug.stepBack", "stepBack", true),
-            ("workbench.action.debug.reverseContinue", "reverseContinue", false),
-        ] {
-            self.commands.register(id, move |workbench, args, _, cx| {
-                let Some((session, thread)) = workbench.context_thread(&args) else { return Outcome::done() };
-                workbench.thread_command(&session, thread, command, step, cx)
-            });
-        }
-        self.commands.register("workbench.action.debug.pause", |workbench, args, _, cx| {
-            let Some((session, thread)) = workbench.context_thread(&args) else { return Outcome::done() };
-            let reply = workbench.dap_request(&session, "pause", json!({ "threadId": thread }));
-            cx.notify();
-            Outcome::Pending(reply)
-        });
-        // debugModel.ts `Thread.terminate`.
-        self.commands.register("workbench.action.debug.terminateThread", |workbench, args, _, _| {
-            let Some((session, thread)) = workbench.context_thread(&args) else { return Outcome::done() };
-            Outcome::Pending(workbench.dap_request(&session, "terminateThreads", json!({ "threadIds": [thread] })))
-        });
-        self.commands.register("workbench.action.debug.restartFrame", |workbench, args, _, cx| {
-            let Some((session, thread, frame)) = workbench.context_frame(&args).map(|(session, thread, frame)| (session.id.clone(), thread.id, frame.id)) else { return Outcome::done() };
-            workbench.resume_thread(&session, thread, "restartFrame", json!({ "frameId": frame }), cx)
-        });
-        self.commands.register("debug.copyStackTrace", |workbench, args, _, cx| {
-            let Some((_, thread, _)) = workbench.context_frame(&args) else { return Outcome::done() };
-            let text = thread.frames.iter().map(super::call_stack_menu::stack_frame_label).collect::<Vec<_>>().join("\n");
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-            Outcome::done()
-        });
-        // debugEditorActions.ts `CloseExceptionWidgetAction` (Escape while `exceptionWidgetVisible`).
-        self.commands.register("editor.debug.action.closeExceptionWidget", |workbench, _, _, cx| {
-            workbench.close_exception_widget(cx);
-            Outcome::done()
-        });
-        self.commands.register("editor.debug.action.toggleBreakpoint", |workbench, _, _, cx| {
-            let Some(editor) = workbench.editors.active() else { return Outcome::done() };
-            let mut lines: Vec<u32> = editor.selections.iter().map(|selection| selection.head.line as u32 + 1).collect();
-            lines.dedup();
-            let uri = editor.document().uri();
-            for line in lines {
-                workbench.toggle_breakpoint(&uri, line, None, cx);
-            }
-            Outcome::done()
-        });
-        // debugEditorActions.ts TOGGLE_INLINE_BREAKPOINT: a breakpoint at the cursor's column.
-        self.commands.register("editor.debug.action.toggleInlineBreakpoint", |workbench, _, _, cx| {
-            let Some(editor) = workbench.editors.active() else { return Outcome::done() };
-            let head = editor.selections[0].head;
-            let uri = editor.document().uri();
-            workbench.toggle_breakpoint(&uri, head.line as u32 + 1, Some(head.column as u32 + 1), cx);
-            Outcome::done()
-        });
-        for (id, kind) in [("editor.debug.action.conditionalBreakpoint", super::breakpoint_widget::WidgetContext::Condition), ("editor.debug.action.addLogPoint", super::breakpoint_widget::WidgetContext::LogMessage)] {
-            self.commands.register(id, move |workbench, _, window, cx| {
-                let Some(editor) = workbench.editors.active() else { return Outcome::done() };
-                let line = editor.selections[0].head.line as u32 + 1;
-                workbench.show_breakpoint_widget(line, None, None, kind, window, cx);
-                Outcome::done()
-            });
-        }
-        self.commands.register("editor.debug.action.editBreakpoint", |workbench, _, window, cx| {
-            let Some(editor) = workbench.editors.active() else { return Outcome::done() };
-            let line = editor.selections[0].head.line as u32 + 1;
-            let uri = editor.document().uri_string();
-            let id = workbench.debug.model.breakpoints_in(&uri).find(|breakpoint| breakpoint.line_number() == line).map(|breakpoint| breakpoint.id().to_owned());
-            workbench.show_breakpoint_widget(line, None, id, super::breakpoint_widget::WidgetContext::Condition, window, cx);
-            Outcome::done()
-        });
-        self.commands.register("workbench.debug.viewlet.action.removeAllBreakpoints", |workbench, _, _, cx| {
-            let ids: Vec<String> = workbench.debug.model.breakpoints.iter().map(|breakpoint| breakpoint.id().to_owned()).collect();
-            let mut change = workbench.debug.model.remove_breakpoints(&ids);
-            change.removed.extend(workbench.debug.model.remove_function_breakpoints(None).removed);
-            change.removed.extend(workbench.debug.model.remove_data_breakpoints(None).removed);
-            change.removed.extend(workbench.debug.model.remove_instruction_breakpoints(None, None, None).removed);
-            workbench.breakpoints_changed(change, true, cx);
-            Outcome::done()
-        });
-        for (id, enable) in [("workbench.debug.viewlet.action.enableAllBreakpoints", true), ("workbench.debug.viewlet.action.disableAllBreakpoints", false)] {
-            self.commands.register(id, move |workbench, _, _, cx| {
-                let change = workbench.debug.model.enable_or_disable_all(enable);
-                workbench.breakpoints_changed(change, true, cx);
-                Outcome::done()
-            });
-        }
-        self.commands.register("workbench.debug.viewlet.action.toggleBreakpointsActivatedAction", |workbench, _, _, cx| {
-            workbench.debug.model.breakpoints_activated = !workbench.debug.model.breakpoints_activated;
-            workbench.breakpoints_changed(crate::debug::BreakpointsChange::default(), true, cx);
-            let ids: Vec<String> = workbench.debug.sessions.iter().map(|session| session.id.clone()).collect();
-            for id in ids {
-                workbench.send_all_breakpoints(&id, &[], cx);
-            }
-            Outcome::done()
-        });
-        self.commands.register("workbench.debug.viewlet.action.addFunctionBreakpointAction", |workbench, _, _, cx| {
-            workbench.debug_view.editing = Some(super::debug_view::Editing::NewFunctionBreakpoint);
-            workbench.debug_view.input = crate::input_box::InputBox::default();
-            workbench.show_debug_view(cx);
-            Outcome::done()
-        });
-        self.commands.register("workbench.debug.viewlet.action.addWatchExpression", |workbench, _, _, cx| {
-            workbench.debug_view.editing = Some(super::debug_view::Editing::NewWatch);
-            workbench.debug_view.input = crate::input_box::InputBox::default();
-            workbench.show_debug_view(cx);
-            Outcome::done()
-        });
-        self.commands.register("workbench.debug.viewlet.action.removeAllWatchExpressions", |workbench, _, window, cx| {
-            workbench.debug.model.remove_watch_expressions(None);
-            workbench.store_debug_model();
-            workbench.refresh_focus(window, cx);
-            Outcome::done()
-        });
-        // debugEditorActions.ts SELECTION_TO_WATCH: the selection, or the word at the cursor.
-        self.commands.register("editor.debug.action.selectionToWatch", |workbench, _, window, cx| {
-            let Some(expression) = workbench.selected_expression() else { return Outcome::done() };
-            workbench.debug.model.add_watch_expression(&expression);
-            workbench.store_debug_model();
-            workbench.show_debug_view(cx);
-            workbench.refresh_focus(window, cx);
-            Outcome::done()
-        });
-        self.commands.register("editor.debug.action.selectionToRepl", |workbench, _, window, cx| {
-            let Some(expression) = workbench.selected_expression() else { return Outcome::done() };
-            workbench.open_debug_console(true, window, cx);
-            workbench.evaluate_in_repl(expression, window, cx);
-            Outcome::done()
-        });
-        self.commands.register("debug.action.openDisassemblyView", |workbench, _, window, cx| {
-            workbench.open_disassembly_view(window, cx);
-            Outcome::done()
-        });
-        self.commands.register("debug.action.toggleDisassemblyViewSourceCode", |workbench, _, _, cx| {
-            let shown = workbench.setting("debug.disassemblyView.showSourceCode") != json!(false);
-            workbench.update_setting("debug.disassemblyView.showSourceCode", json!(!shown));
-            cx.notify();
-            Outcome::done()
-        });
-        self.commands.register("editor.debug.action.runToCursor", |workbench, _, window, cx| workbench.run_to_cursor(window, cx));
-        self.commands.register("workbench.debug.action.toggleRepl", |workbench, _, window, cx| {
-            match workbench.debug_console_visible() && workbench.debug_console.focus.is_focused(window) {
-                true => workbench.close_debug_console(cx),
-                false => workbench.open_debug_console(true, window, cx),
-            }
-            Outcome::done()
-        });
-        self.commands.register("workbench.debug.action.focusRepl", |workbench, _, window, cx| {
-            workbench.open_debug_console(true, window, cx);
-            Outcome::done()
-        });
-        self.commands.register("workbench.debug.panel.action.clearReplAction", |workbench, _, _, cx| {
-            workbench.clear_repl();
-            cx.notify();
-            Outcome::done()
-        });
-        // debugCommands.ts CONFIGURE / ADD_CONFIGURATION: launch.json of the selected folder, created when missing.
-        self.commands.register("workbench.action.debug.configure", |workbench, _, window, cx| workbench.open_launch_json(false, None, window, cx));
-        self.commands.register("debug.addConfiguration", |workbench, args, window, cx| {
-            // run_menu_command passes its origin instead of a launch URI.
-            let uri = match args.as_slice() {
-                [origin] if origin.as_object().is_some_and(|origin| origin.len() == 1 && origin.get("from").and_then(Value::as_str) == Some("menu")) => None,
-                args => args.first(),
-            };
-            workbench.open_launch_json(true, uri, window, cx)
-        });
-        self.commands.register("workbench.action.debug.selectandstart", |workbench, _, window, cx| {
-            workbench.show_quick_access(super::quick_access::start_debug::PREFIX, false, false, window, cx);
-            Outcome::done()
-        });
-    }
 
     /// `debugService.getConfigurationManager().selectedConfiguration`: the stored choice while it exists or is a
     /// dynamic one, else the first folder's first configuration.
@@ -281,148 +42,12 @@ impl Workbench {
         (folders.first().cloned(), None)
     }
 
-    /// Continue and the step commands (debugSession.ts `next`, `stepIn`, `stepOut`).
-    fn thread_command(&mut self, session_id: &str, thread: i64, command: &str, step: bool, cx: &mut Context<Self>) -> Outcome {
-        let mut arguments = json!({ "threadId": thread });
-        // debugCommands.ts: a step from the disassembly view steps one instruction.
-        let granularity = (step && self.disassembly_view_active()).then_some("instruction");
-        if let Some(granularity) = granularity {
-            arguments["granularity"] = json!(granularity);
-        }
-        if step
-            && let Some(thread) = self.debug.session_mut(session_id).and_then(|session| session.threads.iter_mut().find(|candidate| candidate.id == thread))
-        {
-            thread.last_stepping_granularity = granularity;
-        }
-        self.resume_thread(session_id, thread, command, arguments, cx)
-    }
 
-    /// A request that runs the thread on: it runs again at once, before the adapter's `continued` event.
-    fn resume_thread(&mut self, session_id: &str, thread: i64, command: &str, arguments: Value, cx: &mut Context<Self>) -> Outcome {
-        let wait = self.debug.session(session_id).and_then(|session| session.wait_to_resume.clone());
-        let reply = match wait {
-            None => self.dap_request(session_id, command, arguments),
-            Some(wait) => self.dap_request_after_triggered_breakpoints(wait, session_id, command, arguments, cx),
-        };
-        let all_threads = command == "continue";
-        if let Some(session) = self.debug.session_mut(session_id) {
-            session.continue_threads(if all_threads { None } else { Some(thread) });
-        }
-        self.debug.focus.frame = None;
-        self.debug.scopes.clear();
-        self.debug.children.clear();
-        self.update_debug_inline_values(cx);
-        cx.notify();
-        Outcome::Pending(reply)
-    }
 
-    /// debugSession.ts `waitForTriggeredBreakpoints`: the request waits for the dependent breakpoints, at most 1.5 s.
-    fn dap_request_after_triggered_breakpoints(&mut self, wait: futures::future::Shared<gpui::Task<()>>, session_id: &str, command: &str, arguments: Value, cx: &mut Context<Self>) -> oneshot::Receiver<Result<Value, Value>> {
-        let (sender, receiver) = oneshot::channel();
-        let (session_id, command) = (session_id.to_owned(), command.to_owned());
-        let timeout = cx.background_executor().timer(std::time::Duration::from_millis(1500));
-        cx.spawn(async move |this, cx| {
-            futures::future::select(wait, timeout).await;
-            let Ok(reply) = this.update(cx, |workbench, _| workbench.dap_request(&session_id, &command, arguments)) else { return };
-            let _ = sender.send(reply.await.unwrap_or(Err(Value::Null)));
-        })
-        .detach();
-        receiver
-    }
 
-    /// debugEditorActions.ts RunToCursorAction and debugService.ts `runTo`: a breakpoint at the cursor unless one is
-    /// there (at the cursor's column on the focused frame's line), sent to the sessions; then the best thread
-    /// continues, or with no session the selected configuration starts.
-    fn run_to_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
-        let Some(editor) = self.editors.active() else { return Outcome::done() };
-        let head = editor.selections[0].head;
-        let line = head.line as u32 + 1;
-        let (uri, path) = (editor.document().uri(), editor.document().path.clone());
-        let on_focused_frame = self.debug.focused_frame().is_some_and(|frame| frame.line == line && frame.path().map(PathBuf::from) == Some(path.clone()));
-        let column = on_focused_frame.then_some(head.column as u32 + 1);
-        self.run_to_line(&uri, line, column, window, cx);
-        Outcome::done()
-    }
 
-    /// debugService.ts `runTo`, from Run to Cursor and the gutter's Run to Line.
-    pub(super) fn run_to_line(&mut self, uri: &Value, line: u32, column: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
-        let uri_string = crate::debug::uri_string(uri);
-        let path = PathBuf::from(crate::uri::json_fs_path(uri));
-        let exists = self.debug.model.breakpoints_in(&uri_string).any(|breakpoint| breakpoint.line_number() == line && (column.is_none() || breakpoint.column() == column));
-        let mut breakpoint = None;
-        let mut sends = Vec::new();
-        if !exists {
-            let change = self.debug.model.add_breakpoints(uri, vec![BreakpointData { column, ..BreakpointData::at(line) }]);
-            breakpoint = change.added.first().cloned();
-            self.breakpoints_changed(change, false, cx);
-            let sessions: Vec<String> = self.debug.sessions.iter().map(|session| session.id.clone()).collect();
-            sends = sessions.iter().map(|session| self.send_breakpoints(session, &uri_string, false, cx)).collect();
-        }
-        cx.spawn_in(window, async move |this, cx| {
-            for send in sends {
-                let _ = send.await;
-            }
-            // addAndValidateBreakpoints: an unverified breakpoint gets 2 s to verify (`raceTimeout`), checked every 50 ms.
-            if let Some(id) = &breakpoint {
-                for _ in 0..40 {
-                    let verified = this.read_with(cx, |workbench, _| workbench.debug.model.breakpoint(id).is_none_or(|breakpoint| breakpoint.base.verified()));
-                    if !matches!(verified, Ok(false)) {
-                        break;
-                    }
-                    cx.background_executor().timer(std::time::Duration::from_millis(50)).await;
-                }
-            }
-            let _ = this.update_in(cx, |workbench, window, cx| workbench.run_to(breakpoint, &path, window, cx));
-        })
-        .detach();
-    }
 
-    /// The rest of `runTo` once the breakpoint is in place: it is removed at the next stop or end.
-    fn run_to(&mut self, breakpoint: Option<String>, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
-        match self.debug.state() {
-            State::Inactive => {
-                self.debug_view.run_to_cursor = breakpoint;
-                if let Some((folder, name, debug_type)) = self.selected_dynamic() {
-                    return self.start_dynamic(folder, name, debug_type, json!({}), window, cx);
-                }
-                let (folder, name) = self.selected_launch();
-                drop(self.start_debugging(folder, name.map_or(Value::Null, Value::String), json!({}), DebugTasks::PreLaunch, window, cx));
-            }
-            State::Stopped => {
-                let Some((session, thread)) = self.thread_to_continue(breakpoint.as_deref(), path) else { return };
-                if self.debug.focus.session.is_none() {
-                    return;
-                }
-                self.debug_view.run_to_cursor = breakpoint;
-                drop(self.thread_command(&session, thread, "continue", false, cx));
-            }
-            _ => {}
-        }
-    }
 
-    /// addAndValidateBreakpoints's thread: of the sessions that verified the breakpoint, the focused thread when
-    /// stopped there, else a thread paused in the file, else the first stopped thread; the focused thread otherwise.
-    fn thread_to_continue(&self, breakpoint: Option<&str>, path: &std::path::Path) -> Option<(String, i64)> {
-        let focused = self.debug.focus.session.clone().zip(self.debug.focus.thread);
-        let Some(breakpoint) = breakpoint.and_then(|id| self.debug.model.breakpoint(id)) else { return focused };
-        let (mut best, mut score) = (focused.clone(), 0);
-        for session_id in breakpoint.base.sessions_that_verified() {
-            let Some(session) = self.debug.session(session_id) else { continue };
-            let threads: Vec<i64> = session.threads.iter().filter(|thread| thread.stopped).map(|thread| thread.id).collect();
-            if score < 3 && let Some((focused_session, focused_thread)) = &focused && focused_session == session_id && threads.contains(focused_thread) {
-                (best, score) = (focused.clone(), 3);
-            }
-            let in_file = session.threads.iter().filter(|thread| thread.stopped).find(|thread| thread.frames.first().and_then(|frame| frame.path()).map(PathBuf::from).as_deref() == Some(path));
-            if score < 2 && let Some(thread) = in_file {
-                (best, score) = (Some((session_id.to_owned(), thread.id)), 2);
-            }
-            // Upstream scores the first stopped thread as paused in the file too.
-            if score < 1 {
-                (best, score) = (threads.first().map(|thread| (session_id.to_owned(), *thread)), 2);
-            }
-        }
-        best
-    }
 
     /// `removeTempBreakPoint` on a stop or a session's end.
     pub(super) fn remove_run_to_cursor_breakpoint(&mut self, cx: &mut Context<Self>) {
@@ -431,18 +56,6 @@ impl Workbench {
         self.breakpoints_changed(change, true, cx);
     }
 
-    /// TOGGLE_BREAKPOINT for one line (or one column): removes the line's breakpoints, else adds one when the
-    /// language takes breakpoints.
-    pub(crate) fn toggle_breakpoint(&mut self, uri: &Value, line: u32, column: Option<u32>, cx: &mut Context<Self>) {
-        let uri_string = crate::debug::uri_string(uri);
-        let existing: Vec<String> = self.debug.model.breakpoints_in(&uri_string).filter(|breakpoint| breakpoint.line_number() == line && (column.is_none() || breakpoint.column() == column)).map(|breakpoint| breakpoint.id().to_owned()).collect();
-        let change = match existing.is_empty() {
-            false => self.debug.model.remove_breakpoints(&existing),
-            true if self.can_set_breakpoints_in_active_editor() => self.debug.model.add_breakpoints(uri, vec![BreakpointData { column, ..BreakpointData::at(line) }]),
-            true => return,
-        };
-        self.breakpoints_changed(change, true, cx);
-    }
 
     /// debugAdapterManager.ts `canSetBreakpointsIn`: languages of `contributes.breakpoints`, or everywhere with
     /// `debug.allowBreakpointsEverywhere`; never in jsonc or log files.
@@ -462,48 +75,7 @@ impl Workbench {
         self.extensions.iter().any(|extension| extension.description["contributes"]["breakpoints"].as_array().is_some_and(|breakpoints| breakpoints.iter().any(|breakpoint| breakpoint["language"] == language)))
     }
 
-    /// The selection of the active editor, else the word at its cursor (debugEditorActions.ts `getExpression`).
-    fn selected_expression(&self) -> Option<String> {
-        let editor = self.editors.active()?;
-        let selection = editor.selections[0];
-        if !selection.is_empty() {
-            let (start, end) = if selection.anchor < selection.head { (selection.anchor, selection.head) } else { (selection.head, selection.anchor) };
-            let lines = &editor.document().lines;
-            let text: Vec<String> = (start.line..=end.line)
-                .map(|line| {
-                    let chars: Vec<char> = lines[line].chars().collect();
-                    let from = if line == start.line { start.column } else { 0 };
-                    let to = if line == end.line { end.column } else { chars.len() };
-                    chars[from.min(chars.len())..to.min(chars.len())].iter().collect()
-                })
-                .collect();
-            return Some(text.join("\n"));
-        }
-        let line: Vec<char> = editor.document().lines[selection.head.line].chars().collect();
-        let is_word = |c: &char| c.is_alphanumeric() || *c == '_' || *c == '$';
-        let mut start = selection.head.column.min(line.len());
-        while start > 0 && is_word(&line[start - 1]) {
-            start -= 1;
-        }
-        let mut end = selection.head.column.min(line.len());
-        while end < line.len() && is_word(&line[end]) {
-            end += 1;
-        }
-        (start < end).then(|| line[start..end].iter().collect())
-    }
 
-    /// debugCommands.ts CONFIGURE: the launch.json of the selected folder (`.rscode/` when the folder has one),
-    /// created with the empty configuration list upstream writes without initial configurations.
-    fn open_launch_json(&mut self, add: bool, uri: Option<&Value>, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
-        let folder = match uri {
-            Some(uri) => uri.as_str().and_then(|uri| self.workspace_folders().into_iter().find(|folder| crate::editor::uri_string("file", &launch_file(folder)) == uri)),
-            None => self.selected_launch().0,
-        };
-        let Some(folder) = folder else {
-            return Outcome::error(if uri.is_some() { "The target is not a workspace folder's launch.json." } else { "Open a folder or workspace to configure debugging." });
-        };
-        self.open_folder_launch_json(&folder, add, window, cx)
-    }
 
     /// launch.ts `openConfigFile` of a folder's launch.json, created when missing.
     pub(super) fn open_folder_launch_json(&mut self, folder: &std::path::Path, add: bool, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
@@ -764,7 +336,7 @@ mod tests {
         });
         let mut start = |options: Value, typed: &str| {
             cx.simulate_input(typed);
-            workbench.update_in(cx, |workbench, window, cx| drop(workbench.start_debugging(None, json!({ "type": "mock", "request": "launch", "name": "Mock" }), options, DebugTasks::PreLaunch, window, cx)));
+            workbench.update_in(cx, |workbench, window, cx| drop(workbench.start_debugging(None, json!({ "type": "mock", "request": "launch", "name": "Mock" }), options, window, cx)));
             for _ in 0..10 {
                 cx.run_until_parked();
                 for message in host.try_iter() {

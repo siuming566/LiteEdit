@@ -114,14 +114,12 @@ impl Workbench {
     /// `BoundModelReferenceCollection`: models the host opened and no editor shows are disposed after 3 minutes.
     pub(crate) fn release_host_models(&mut self, cx: &mut Context<Self>) {
         let count = self.editors.models.len();
-        let scm_inputs = self.scm_input_models();
         // A notebook cell's text model lives as long as its notebook, a playground snippet's as long as the playground.
         let playground_open = self.playground_open();
         let next_expiry = self.editors.release_models_except(Instant::now(), |model| {
             let scheme = model.document().scheme.clone();
             matches!(scheme.as_str(), crate::notebook::CELL_SCHEME | super::interactive::INPUT_SCHEME | super::comments::INPUT_SCHEME)
                 || (playground_open && scheme == super::walkthrough_part::SNIPPET_SCHEME)
-                || scm_inputs.iter().any(|(scheme, path)| model.document().is(scheme, path))
         });
         if self.editors.models.len() != count {
             self.editors_changed(cx);

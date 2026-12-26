@@ -78,122 +78,9 @@ struct MediaWebview {
 }
 
 impl Workbench {
-    pub(super) fn register_welcome_page_commands(&mut self) {
-        self.commands.register("workbench.action.openWalkthrough", |workbench, args, window, cx| {
-            workbench.open_walkthrough(args.first(), window, cx);
-            Outcome::done()
-        });
-        self.commands.register("welcome.goBack", |workbench, _, window, cx| {
-            if workbench.welcome_page_active() {
-                workbench.welcome_escape(window, cx);
-            }
-            Outcome::done()
-        });
-        self.commands.register("walkthroughs.selectStep", |workbench, args, window, cx| {
-            let Some(id) = args.first().and_then(Value::as_str) else { return Outcome::done() };
-            match workbench.welcome_page_active() {
-                true => workbench.select_step_loose(id, window, cx),
-                false => eprintln!("Cannot run walkthroughs.selectStep outside of walkthrough context"),
-            }
-            Outcome::done()
-        });
-        self.commands.register("welcome.markStepComplete", |workbench, args, window, cx| {
-            if let Some(id) = args.first().and_then(Value::as_str) {
-                workbench.ensure_walkthroughs(window);
-                if workbench.walkthroughs_mut().progress_step(id) {
-                    workbench.steps_progressed(vec![id.to_owned()], window);
-                }
-                cx.notify();
-            }
-            Outcome::done()
-        });
-        self.commands.register("welcome.markStepIncomplete", |workbench, args, window, cx| {
-            if let Some(id) = args.first().and_then(Value::as_str) {
-                workbench.ensure_walkthroughs(window);
-                workbench.deprogress_step(id);
-                cx.notify();
-            }
-            Outcome::done()
-        });
-        self.commands.register("welcome.showAllWalkthroughs", |workbench, _, window, cx| {
-            workbench.show_walkthrough_picker(Some(&crate::nls::localize_key(Some("vs/workbench/contrib/welcomeGettingStarted/browser/gettingStarted.contribution#pickWalkthroughs"), "Select a walkthrough to open")), None, window, cx);
-            Outcome::done()
-        });
-        self.commands.register("resetGettingStartedProgress", |workbench, _, window, cx| {
-            workbench.ensure_walkthroughs(window);
-            {
-                let mut storage = workbench.profile_storage.lock().unwrap();
-                storage.set(walkthroughs::HIDDEN_KEY, "[]".into());
-                storage.set(walkthroughs::METADATA_KEY, "[]".into());
-            }
-            for id in workbench.walkthroughs_mut().progressed_steps() {
-                workbench.deprogress_step(&id);
-            }
-            cx.notify();
-            Outcome::done()
-        });
-    }
 
-    /// startupPage.ts `StartupPageRunnerContribution.run`, once the startup editors are open.
-    pub(crate) fn run_startup_page(&mut self, skip_welcome: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.ensure_walkthroughs(window);
-        if self.open_restored_walkthrough(window, cx) {
-            return;
-        }
-        let (value, user_set) = {
-            let settings = self.settings.lock().unwrap();
-            let inspected = settings.configuration.inspect(STARTUP_EDITOR_KEY, &Default::default());
-            (inspected.value.and_then(|value| value.as_str().map(str::to_owned)).unwrap_or_default(), inspected.user_local.value.is_some() || inspected.workspace.value.is_some())
-        };
-        let old_enabled = self.setting("workbench.welcome.enabled");
-        let decision = walkthroughs::startup_editor(&value, user_set, Some(&old_enabled), skip_welcome, self.workspace().is_none(), self.editors.active().is_some());
-        match decision {
-            Some(StartupEditor::WelcomePage) => self.open_welcome_page(true, window, cx),
-            Some(StartupEditor::Readme) => self.open_readme(window, cx),
-            Some(StartupEditor::Terminal) => drop(self.execute_command("workbench.action.createTerminalEditor", Vec::new(), window, cx)),
-            None => {}
-        }
-    }
 
-    /// startupPage.ts `tryOpenWalkthroughForFolder`: a walkthrough a step left to open a folder continues there.
-    pub(super) fn open_restored_walkthrough(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let stored = self.profile_storage.lock().unwrap().get(RESTORE_KEY).map(str::to_owned);
-        let Some(restore) = stored.and_then(|text| serde_json::from_str::<Value>(&text).ok()) else { return false };
-        let first_folder = self.workspace().and_then(|workspace| workspace.folders.first()).map(|folder| folder.uri().to_string(false));
-        let folder = restore["folder"].as_str().unwrap_or_default();
-        if folder != EMPTY_WINDOW && Some(folder) != first_folder.as_deref() {
-            return false;
-        }
-        self.open_welcome_page(true, window, cx);
-        if let Some(category) = restore["category"].as_str() {
-            self.scroll_to_category(category, restore["step"].as_str().map(str::to_owned), window);
-        }
-        self.profile_storage.lock().unwrap().delete(RESTORE_KEY);
-        true
-    }
 
-    /// startupPage.ts `openReadme`: markdown readmes in the preview, others as editors, else the Welcome page.
-    pub(super) fn open_readme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let folders: Vec<PathBuf> = self.workspace().map(|workspace| workspace.folders.iter().filter_map(|folder| folder.local_path()).map(Path::to_path_buf).collect()).unwrap_or_default();
-        let mut readmes = Vec::new();
-        for folder in folders {
-            let mut names: Vec<String> = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
-            names.sort();
-            let name = names.iter().find(|name| name.to_lowercase() == "readme.md").or_else(|| names.iter().find(|name| name.to_lowercase().starts_with("readme")));
-            readmes.extend(name.map(|name| folder.join(name)));
-        }
-        if readmes.is_empty() {
-            return self.open_welcome_page(true, window, cx);
-        }
-        let (markdown, others): (Vec<PathBuf>, Vec<PathBuf>) = readmes.into_iter().partition(|readme| readme.to_string_lossy().to_lowercase().ends_with(".md"));
-        if !markdown.is_empty() {
-            let uris: Vec<Value> = markdown.iter().map(|path| json!(crate::editor_history::file_uri_string(path))).collect();
-            drop(self.execute_command("markdown.showPreview", vec![Value::Null, Value::Array(uris), json!({ "locked": true })], window, cx));
-        }
-        for readme in others {
-            self.open_file(readme, true, window, cx);
-        }
-    }
 
     /// Runs each render: the completion events of commands, settings, context keys, views and installs.
     pub(super) fn welcome_page_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -237,10 +124,6 @@ impl Workbench {
         self.update_welcome_media(window, cx);
     }
 
-    /// `onCommand:` completion events (`ICommandService.onDidExecuteCommand`).
-    pub(crate) fn welcome_command_executed(&mut self, id: &str) {
-        self.welcome.pending_events.push(format!("onCommand:{id}"));
-    }
 
     /// After a change of the editors: the titles the host's tab model shows for the Welcome page and the Editor
     /// Playground, read as `_buildTabObject` reads `getName` (a walkthrough's title fires no `onDidChangeLabel`).
@@ -450,45 +333,10 @@ impl Workbench {
         self.editors.active().is_some_and(|editor| editor.document().is(WALKTHROUGH_SCHEME, Path::new(GETTING_STARTED_PATH)))
     }
 
-    /// Opens the Welcome page, or activates it; as the startup page and Help > Welcome open it, as a preview.
-    fn open_welcome_page(&mut self, preview: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.ensure_walkthroughs(window);
-        let path = PathBuf::from(GETTING_STARTED_PATH);
-        // editorGroupFinder.ts `handleModalEditorPart`: the page opens in the main part and closes the modal.
-        if self.setting("workbench.editor.useModal") != json!("all") {
-            self.close_modal_editor(window, cx);
-        }
-        self.leave_locked_group(WALKTHROUGH_SCHEME, &path);
-        match self.editors.editors.iter().position(|editor| editor.document().is(WALKTHROUGH_SCHEME, &path)) {
-            Some(index) => self.editors.activate(index),
-            None => {
-                let document = TextDocument::from_text(WALKTHROUGH_SCHEME, &path, "", "utf8".into(), None, &self.languages, &self.settings.lock().unwrap());
-                self.editors.open(document, preview);
-            }
-        }
-        self.editors_changed(cx);
-        let focus = self.welcome.focus.get_or_insert_with(|| cx.focus_handle()).clone();
-        window.focus(&focus, cx);
-        cx.notify();
-    }
 }
 
 // The page's commands and dispatch actions.
 impl Workbench {
-    /// gettingStarted.contribution.ts `workbench.action.openWalkthrough`: a category id or `{ category, step }`
-    /// opens that walkthrough; without one the page opens as it was.
-    fn open_walkthrough(&mut self, walkthrough: Option<&Value>, window: &mut Window, cx: &mut Context<Self>) {
-        let category = walkthrough.and_then(|value| value.as_str().or(value["category"].as_str())).map(str::to_owned);
-        let step = walkthrough.and_then(|value| Some(format!("{}#{}", value["category"].as_str()?, value["step"].as_str()?)));
-        if let Some(step) = step.as_deref().filter(|_| self.welcome_page_active() && self.welcome.category == category) {
-            self.select_step_loose(step, window, cx);
-            return;
-        }
-        self.open_welcome_page(true, window, cx);
-        if let Some(category) = category {
-            self.scroll_to_category(&category, step, window);
-        }
-    }
 
     /// `scrollToCategory`, then `buildCategorySlide`: the walkthrough's first active step not done is selected.
     fn scroll_to_category(&mut self, category: &str, step: Option<String>, window: &mut Window) {
@@ -516,14 +364,6 @@ impl Workbench {
         }
     }
 
-    /// `selectStepLoose`: a step id with or without its category prefix.
-    fn select_step_loose(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(category) = self.welcome.category.clone() else { return };
-        let prefix = format!("{category}#");
-        let id = if id.starts_with(&prefix) { id.to_owned() } else { format!("{prefix}{id}") };
-        self.select_step(&id, window);
-        cx.notify();
-    }
 
     /// `escape`: back from a walkthrough, else `runSkip` closes the page.
     fn welcome_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {

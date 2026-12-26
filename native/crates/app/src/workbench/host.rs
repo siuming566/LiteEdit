@@ -553,17 +553,6 @@ pub(super) fn run_in_extension_development_host(debug_id: &str, command: &'stati
     });
 }
 
-/// localProcessExtensionHost.ts `attachSession`: a host started with an inspector port in a window a debug session
-/// launched has that session, in whichever window runs it, attach to the port.
-pub(super) fn attach_extension_host_session(host_debug: &ExtensionHostDebug, cx: &mut App) {
-    let (Some(debug_id), Some(port)) = (host_debug.debug_id.clone(), host_debug.port) else { return };
-    cx.defer(move |cx| {
-        let mut windows = cx.windows().into_iter().filter_map(|handle| handle.downcast::<Workbench>());
-        let found = windows.find(|handle| handle.read(cx).is_ok_and(|workbench| workbench.debug.sessions_including_inactive().iter().any(|session| session.id == debug_id)));
-        let Some(handle) = found else { return };
-        drop(handle.update(cx, |workbench, window, cx| workbench.attach_session(&debug_id, port, window, cx)));
-    });
-}
 
 /// Electron's `setAlwaysOnTop` on macOS: the floating window level.
 #[cfg(target_os = "macos")]

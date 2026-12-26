@@ -350,10 +350,6 @@ impl Walkthroughs {
         self.progress.remove(step);
     }
 
-    /// The memento's ids, for Reset Welcome Page Walkthrough Progress.
-    pub fn progressed_steps(&self) -> Vec<String> {
-        self.progress.keys().cloned().collect()
-    }
 
     pub fn progress_json(&self) -> String {
         Value::Object(self.progress.clone()).to_string()
@@ -453,27 +449,6 @@ pub enum StartupEditor {
     Terminal,
 }
 
-/// startupPage.ts `isStartupPageEnabled` and `run`: what opens at startup. `user_set` is whether the user or
-/// workspace sets `workbench.startupEditor`; `old_enabled` is `workbench.welcome.enabled`.
-pub fn startup_editor(value: &str, user_set: bool, old_enabled: Option<&Value>, skip_welcome: bool, empty_workbench: bool, has_active_editor: bool) -> Option<StartupEditor> {
-    if skip_welcome || has_active_editor {
-        return None;
-    }
-    let old = old_enabled.filter(|value| !value.is_null() && !user_set);
-    let enabled = match old {
-        Some(old) => old.as_bool().unwrap_or(true),
-        None => matches!(value, "welcomePage" | "readme" | "terminal") || (empty_workbench && value == "welcomePageInEmptyWorkbench"),
-    };
-    if !enabled {
-        return None;
-    }
-    match value {
-        "readme" => Some(StartupEditor::Readme),
-        "welcomePage" | "welcomePageInEmptyWorkbench" => Some(StartupEditor::WelcomePage),
-        "terminal" => Some(StartupEditor::Terminal),
-        _ => None,
-    }
-}
 
 /// The `common/media` module content providers (`gettingStartedContentRegistry`).
 pub fn module_content(module: &str) -> &'static str {

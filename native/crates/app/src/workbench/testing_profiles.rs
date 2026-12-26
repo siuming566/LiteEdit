@@ -11,21 +11,8 @@ use crate::menus::{MenuAction, MenuId, menu_actions};
 use crate::quick_input::{Entry, Item, Kind, QuickInput};
 use crate::testing::{GROUP_COVERAGE, GROUP_DEBUG, GROUP_RUN, Profile};
 
-/// testProfileService.ts `userDefaults`: `{ [controllerId]: { [profileId]: isDefault } }` in the workspace.
-const DEFAULTS_KEY: &str = "testingPreferredProfiles2";
 
-/// testProfileService.ts `addProfile`: the user's stored choice wins over the extension's `isDefault`.
-pub(super) fn stored_profile_default(storage: &storage::Storage, profile: &Profile) -> Option<bool> {
-    let defaults: Value = serde_json::from_str(storage.get(DEFAULTS_KEY)?).ok()?;
-    defaults[&profile.controller_id][profile.profile_id.to_string()].as_bool()
-}
 
-/// `updateProfile`: an `isDefault` update is stored as if the user had picked it.
-pub(super) fn store_profile_default(storage: &mut storage::Storage, profile: &Profile) {
-    let mut defaults: Value = storage.get(DEFAULTS_KEY).and_then(|stored| serde_json::from_str(stored).ok()).unwrap_or_else(|| json!({}));
-    defaults[&profile.controller_id][profile.profile_id.to_string()] = json!(profile.is_default);
-    storage.set(DEFAULTS_KEY, defaults.to_string());
-}
 
 fn group_context(group: u64) -> Option<&'static str> {
     match group {
@@ -67,100 +54,11 @@ impl super::testing_service::TestingService {
         self.profiles.iter().filter(|profile| profile.group == group).count()
     }
 
-    /// `setGroupDefaultProfiles`: the group's profiles in `chosen` become its defaults, and a controller's profile
-    /// of another group named as one of them follows it. Returns the defaults to store, replacing the stored ones.
-    fn set_group_default_profiles(&mut self, group: u64, chosen: &[i64]) -> Value {
-        for profile in self.profiles.iter_mut().filter(|profile| profile.group == group) {
-            profile.is_default = chosen.contains(&profile.profile_id);
-        }
-        let in_group: Vec<(String, String, bool)> = self.profiles.iter().filter(|profile| profile.group == group).map(|profile| (profile.controller_id.clone(), profile.label.clone(), profile.is_default)).collect();
-        let mut next = Map::new();
-        for profile in &mut self.profiles {
-            let entry = next.entry(profile.controller_id.clone()).or_insert_with(|| json!({}));
-            if profile.group != group {
-                let Some((.., is_default)) = in_group.iter().find(|(controller, label, _)| *controller == profile.controller_id && *label == profile.label) else { continue };
-                profile.is_default = *is_default;
-            }
-            entry[profile.profile_id.to_string()] = json!(profile.is_default);
-        }
-        Value::Object(next)
-    }
 }
 
 impl Workbench {
-    pub(super) fn register_testing_profile_commands(&mut self) {
-        // testExplorerActions.ts `SelectDefaultTestProfiles`.
-        self.commands.register("testing.selectDefaultTestProfiles", |workbench, args, window, cx| {
-            let group = args.first().and_then(Value::as_u64).unwrap_or(GROUP_RUN);
-            let selected = workbench.testing.group_default_profiles(group);
-            let picked = workbench.pick_test_profiles(Some(group), false, Some(&selected), None, window, cx);
-            cx.spawn_in(window, async move |this, cx| {
-                let Some(profiles) = picked.await.filter(|profiles| !profiles.is_empty()) else { return };
-                let chosen: Vec<i64> = profiles.iter().map(|profile| profile.profile_id).collect();
-                let _ = this.update_in(cx, |workbench, window, cx| workbench.set_group_default_profiles(group, &chosen, window, cx));
-            })
-            .detach();
-            Outcome::done()
-        });
-        // `ConfigureTestProfilesAction`: testProfileService.ts `configure` of the picked profile.
-        self.commands.register("testing.configureProfile", |workbench, args, window, cx| {
-            let group = args.first().and_then(Value::as_u64);
-            let picked = workbench.pick_test_profiles(group, true, None, Some(&crate::nls::localize_key(Some("vs/workbench/contrib/testing/browser/testExplorerActions#configureProfile"), "Select a profile to update")), window, cx);
-            cx.spawn_in(window, async move |this, cx| {
-                let Some(profile) = picked.await.and_then(|profiles| profiles.into_iter().next()) else { return };
-                let request = vec![json!(profile.controller_id), json!(profile.profile_id)];
-                let _ = this.update(cx, |workbench, _| workbench.host.send("ExtHostTesting", "$configureRunProfile", request));
-            })
-            .detach();
-            Outcome::done()
-        });
-    }
 
-    fn set_group_default_profiles(&mut self, group: u64, chosen: &[i64], window: &mut Window, cx: &mut Context<Self>) {
-        let defaults = self.testing.set_group_default_profiles(group, chosen);
-        self.workspace_storage.lock().unwrap().set(DEFAULTS_KEY, defaults.to_string());
-        self.send_default_profiles();
-        self.continuous_profiles_changed(window, cx);
-        cx.notify();
-    }
 
-    /// testingConfigurationUi.ts `buildPicker` for `vscode.pickTestProfile` (one profile) and, given `selected`,
-    /// `vscode.pickMultipleTestProfiles`: each controller's profiles by group under the group's name (none when
-    /// showing `only_group`), described by the controller's label.
-    fn pick_test_profiles(&mut self, only_group: Option<u64>, only_configurable: bool, selected: Option<&[Profile]>, placeholder: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Task<Option<Vec<Profile>>> {
-        let mut entries = Vec::new();
-        let mut profiles = Vec::new();
-        for mut controller in self.testing.profiles_by_controller() {
-            let description = self.testing.controllers.get(&controller[0].controller_id).map(|controller| controller.label.clone());
-            controller.sort_by_key(|profile| profile.group);
-            let mut header = None;
-            for profile in &controller {
-                if only_group.is_some_and(|group| group != profile.group) || (only_configurable && !profile.has_configuration_handler) {
-                    continue;
-                }
-                if only_group.is_none() && header != Some(profile.group) {
-                    header = Some(profile.group);
-                    entries.push(Entry::Separator(super::testing_continuous::group_name(profile.group)));
-                }
-                let picked = selected.is_some_and(|selected| selected.iter().any(|chosen| chosen.controller_id == profile.controller_id && chosen.profile_id == profile.profile_id));
-                entries.push(Entry::Item(Item { handle: profiles.len() as i64, label: profile.label.clone(), description: description.clone(), picked, ..Item::default() }));
-                profiles.push(profile.clone());
-            }
-        }
-        let (sender, receiver) = futures::channel::oneshot::channel();
-        let mut input = QuickInput::new(0, Kind::QuickPick);
-        input.placeholder = Some(placeholder.map_or_else(|| crate::nls::localize_key(Some("vs/workbench/contrib/testing/browser/testingConfigurationUi#testConfigurationUi.pick"), "Pick a test profile to use").into_owned(), str::to_owned));
-        input.can_select_many = selected.is_some();
-        input.set_items(entries);
-        input.select_picked_items();
-        let id = self.quick_inputs.add(input, Owner::Debug(Some(sender)));
-        self.show_quick_input(id, window, cx);
-        self.flush_quick_input_events(window, cx);
-        cx.spawn(async move |_, _| {
-            let handles = receiver.await.ok().flatten()?;
-            Some(handles.split(',').filter_map(|handle| profiles.get(handle.parse::<usize>().ok()?).cloned()).collect())
-        })
-    }
 
     /// `getTestConfigGroupActions`: each controller's profiles of the group under its disabled label, then the
     /// `testing/profiles/context` actions, then Select Default Profile and Configure Test Profiles.

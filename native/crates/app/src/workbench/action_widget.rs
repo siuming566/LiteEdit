@@ -13,7 +13,6 @@ use super::code_actions::{CodeActionSet, RowLook};
 use crate::action_list::{ActionList, Item, ItemKind, Options};
 use crate::commands::Outcome;
 use crate::editor::Position;
-use crate::terminal::quick_fix::QuickFix;
 
 const UI_FONT: &str = ".SystemUIFont";
 const FONT_SIZE: f32 = 13.;
@@ -70,8 +69,6 @@ pub(super) enum Owner {
     CodeActions { set: Rc<CodeActionSet>, include_disabled: bool, from_lightbulb: bool },
     /// postEditWidget.ts `showSelector`: the row is the index of a paste edit.
     PasteEdits,
-    /// quickFixAddon.ts: a terminal instance's quick fixes, by row.
-    TerminalQuickFixes(u32, Rc<Vec<QuickFix>>),
 }
 
 impl Workbench {
@@ -128,9 +125,9 @@ impl Workbench {
         self.action_widget.focus.as_ref().is_some_and(|focus| focus.is_focused(window))
     }
 
-    /// codeActionController.ts and postEditWidget.ts show the widget in the editor's DOM, quickFixAddon.ts in the terminal's.
+    /// codeActionController.ts and postEditWidget.ts show the widget in the editor's DOM.
     pub(super) fn action_widget_in_editor_focused(&self, window: &Window) -> bool {
-        self.action_widget_focused(window) && self.action_widget.shown.as_ref().is_some_and(|shown| !matches!(shown.owner, Owner::TerminalQuickFixes(..)))
+        self.action_widget_focused(window) && self.action_widget.shown.is_some()
     }
 
     /// The list's type navigation: `word` typed so far, `idle` when it is a new word.
@@ -181,19 +178,9 @@ impl Workbench {
         cx.notify();
     }
 
-    /// quickFixAddon.ts `showMenu`: the widget over a terminal's quick fixes, without an action bar.
-    pub(super) fn show_terminal_quick_fix_widget(&mut self, items: Vec<Item<usize>>, looks: Vec<RowLook>, anchor: Anchor, instance: u32, fixes: Rc<Vec<QuickFix>>, cx: &mut Context<Self>) {
-        self.show_action_widget(items, looks, anchor, Vec::new(), Owner::TerminalQuickFixes(instance, fixes), cx);
-    }
-
-    /// The widget hides and the focus goes back to what showed it: the editor or the terminal.
     fn hide_action_widget_to_owner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let terminal = matches!(self.action_widget.shown.as_ref().map(|shown| &shown.owner), Some(Owner::TerminalQuickFixes(..)));
         self.hide_action_widget(cx);
-        match terminal {
-            true => window.focus(&self.terminal_view.focus, cx),
-            false => window.focus(&self.editor_focus, cx),
-        }
+        window.focus(&self.editor_focus, cx);
     }
 
     /// `hide`: the rows go and the set is released unless the light bulb still shows it.
@@ -234,11 +221,6 @@ impl Workbench {
             Owner::PasteEdits => {
                 self.hide_action_widget_to_owner(window, cx);
                 self.select_paste_edit(item, window, cx);
-            }
-            Owner::TerminalQuickFixes(instance, fixes) => {
-                let (instance, fix) = (*instance, fixes[item].clone());
-                self.hide_action_widget_to_owner(window, cx);
-                self.run_terminal_quick_fix(instance, &fix, window, cx);
             }
         }
     }

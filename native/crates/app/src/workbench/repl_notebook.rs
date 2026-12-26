@@ -28,29 +28,6 @@ impl Workbench {
         Some((input, cells))
     }
 
-    pub(super) fn register_repl_commands(&mut self) {
-        self.commands.register("repl.execute", |workbench, args, window, cx| workbench.execute_interactive_input(args.first(), window, cx));
-        self.commands.register("repl.input.focus", |workbench, _, window, cx| {
-            if workbench.reveal_repl(window, cx) {
-                workbench.focus_interactive_input(window, cx);
-            }
-            Outcome::done()
-        });
-        // `repl.focusLastItemExecuted`: the last history cell takes the focus as a container.
-        self.commands.register("repl.focusLastItemExecuted", |workbench, _, window, cx| {
-            if !workbench.reveal_repl(window, cx) {
-                return Outcome::done();
-            }
-            let Some(editor) = workbench.active_notebook_editor() else { return Outcome::done() };
-            let tab = editor.tab_model_id;
-            let Some(model) = workbench.host.notebooks.model(&editor.notebook) else { return Outcome::done() };
-            if let Some(cell) = model.cells.len().checked_sub(2).map(|index| &model.cells[index]) {
-                let handle = cell.handle;
-                workbench.focus_notebook_cell(tab, handle, false, window, cx);
-            }
-            Outcome::done()
-        });
-    }
 
     /// `$tryShowNotebookDocument` with view type `repl`: ReplDocumentContribution `createEditorInput` (one editor per
     /// notebook), ReplEditorInput `resolve` (an input box cell appended when the last cell cannot be one) and
@@ -90,24 +67,6 @@ impl Workbench {
         self.apply_notebook_edits(key, &[edit], cx).map(drop)
     }
 
-    /// The active editor is a REPL editor, else the `mostRecentReplEditor` one's tab becomes active (`openEditor` in
-    /// its group); false without either.
-    fn reveal_repl(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.active_interactive().is_some_and(|interactive| interactive.repl) {
-            return true;
-        }
-        let Some(key) = self.host.notebooks.most_recent_repl.clone() else { return false };
-        for group in self.editors.group_ids_mru() {
-            let (tabs, _) = self.editors.group_tabs(group);
-            let Some(index) = tabs.iter().position(|tab| tab.document().is(NOTEBOOK_EDITOR_SCHEME, Path::new(&key))) else { continue };
-            self.editors.activate_group(group);
-            self.editors.activate(index);
-            window.focus(&self.notebook_views.list_focus, cx);
-            self.editors_changed(cx);
-            return true;
-        }
-        false
-    }
 
     /// A cell of an interactive window's or REPL editor's list, by its text model path (the REPL input cell is not).
     pub(super) fn is_composite_history_cell(&self, path: &Path) -> bool {

@@ -10,7 +10,6 @@ use serde_json::Value;
 use super::Workbench;
 use super::quick_open::{self, FilePickState};
 use super::editor_quick_access;
-use super::terminal_quick_access;
 use crate::command_palette::{self, CommandsHistory, MenuItem, PaletteEntry};
 use crate::commands::Outcome;
 use crate::editor::Position;
@@ -59,8 +58,6 @@ pub enum Accept {
     /// A help pick: shows the provider of `prefix`.
     Show { prefix: &'static str, include_help: bool },
     Position(Position),
-    /// A `term ` pick: the terminal instance to show.
-    Terminal(u32),
     /// An `edt ` pick: the editor and its group.
     Editor { group: u32, model_id: u32 },
     Symbol(goto_symbol::SymbolTarget),
@@ -84,7 +81,7 @@ const HELP_ENTRIES: [(&str, &str, Provider, Option<&str>); 5] = [
 ];
 
 /// The `helpEntries` of each provider the port has, as the `?` picker lists them: prefix, description, command.
-const PROVIDER_HELP: [(&str, &str, &str, Option<&str>); 13] = [
+const PROVIDER_HELP: [(&str, &str, &str, Option<&str>); 12] = [
     ("", "vs/workbench/contrib/search/browser/searchQuickAccess.contribution#anythingQuickAccess", "Go to File", Some("workbench.action.quickOpen")),
     (goto_line::GO_TO_LINE_PREFIX, "vs/workbench/contrib/codeEditor/browser/quickaccess/gotoLineQuickAccess#gotoLineQuickAccess", "Go to Line/Column", Some("workbench.action.gotoLine")),
     (goto_line::GO_TO_OFFSET_PREFIX, "vs/workbench/contrib/codeEditor/browser/quickaccess/gotoLineQuickAccess#gotoOffsetQuickAccess", "Go to Offset", Some("workbench.action.gotoOffset")),
@@ -94,7 +91,6 @@ const PROVIDER_HELP: [(&str, &str, &str, Option<&str>); 13] = [
     (workspace_symbols::PREFIX, "vs/workbench/contrib/search/browser/searchQuickAccess.contribution#symbolsQuickAccess", "Go to Symbol in Workspace", Some("workbench.action.showAllSymbols")),
     (views::PREFIX, "vs/workbench/contrib/quickaccess/browser/quickAccess.contribution#viewQuickAccess", "Open View", Some("workbench.action.openView")),
     (start_debug::PREFIX, "vs/workbench/contrib/debug/browser/debug.contribution#startDebuggingHelp", "Start Debugging", Some("workbench.action.debug.selectandstart")),
-    (terminal_quick_access::TERMINAL_PREFIX, "vs/workbench/contrib/terminalContrib/quickAccess/browser/terminal.quickAccess.contribution#tasksQuickAccessHelp", "Show All Opened Terminals", Some("workbench.action.quickOpenTerm")),
     (editor_quick_access::ACTIVE_GROUP_PREFIX, "vs/workbench/browser/parts/editor/editor.contribution#activeGroupEditorsByMostRecentlyUsedQuickAccess", "Show Editors in Active Group by Most Recently Used", Some("workbench.action.showEditorsInActiveGroup")),
     (editor_quick_access::ALL_PREFIX, "vs/workbench/browser/parts/editor/editor.contribution#allEditorsByAppearanceQuickAccess", "Show All Opened Editors By Appearance", Some("workbench.action.showAllEditors")),
     (editor_quick_access::MRU_PREFIX, "vs/workbench/browser/parts/editor/editor.contribution#allEditorsByMostRecentlyUsedQuickAccess", "Show All Opened Editors By Most Recently Used", Some("workbench.action.showAllEditorsByMostRecentlyUsed")),
@@ -107,7 +103,6 @@ pub(super) enum Provider {
     GotoLine,
     GotoOffset,
     Help,
-    Terminal,
     Symbols,
     WorkspaceSymbols,
     Views,
@@ -125,7 +120,6 @@ impl Provider {
             _ if value.starts_with(goto_line::GO_TO_LINE_PREFIX) => Provider::GotoLine,
             _ if value.starts_with(COMMANDS_PREFIX) => Provider::Commands,
             _ if value.starts_with(HELP_PREFIX) => Provider::Help,
-            _ if value.starts_with(terminal_quick_access::TERMINAL_PREFIX) => Provider::Terminal,
             _ if value.starts_with(editor_quick_access::ACTIVE_GROUP_PREFIX) => Provider::Editors(editor_quick_access::ACTIVE_GROUP_PREFIX),
             _ if value.starts_with(editor_quick_access::MRU_PREFIX) => Provider::Editors(editor_quick_access::MRU_PREFIX),
             _ if value.starts_with(editor_quick_access::ALL_PREFIX) => Provider::Editors(editor_quick_access::ALL_PREFIX),
@@ -144,7 +138,6 @@ impl Provider {
             Provider::GotoLine => goto_line::GO_TO_LINE_PREFIX,
             Provider::GotoOffset => goto_line::GO_TO_OFFSET_PREFIX,
             Provider::Help => HELP_PREFIX,
-            Provider::Terminal => terminal_quick_access::TERMINAL_PREFIX,
             Provider::Editors(prefix) => prefix,
             Provider::Symbols => goto_symbol::PREFIX,
             Provider::WorkspaceSymbols => workspace_symbols::PREFIX,
@@ -159,7 +152,6 @@ impl Provider {
             Provider::Files => Some(crate::nls::localize_args("vs/workbench/contrib/search/browser/searchQuickAccess.contribution#anythingQuickAccessPlaceholder", quick_open::PLACEHOLDER, &[goto_line::GO_TO_LINE_PREFIX, goto_symbol::PREFIX])),
             Provider::GotoLine | Provider::GotoOffset => Some(crate::nls::localize_key(Some("vs/workbench/contrib/codeEditor/browser/quickaccess/gotoLineQuickAccess#gotoLineQuickAccessPlaceholder"), goto_line::PLACEHOLDER).into_owned()),
             Provider::Help => Some(crate::nls::localize_args("vs/workbench/contrib/quickaccess/browser/quickAccess.contribution#helpQuickAccessPlaceholder", "Type '{0}' to get help on the actions you can take from here.", &[HELP_PREFIX])),
-            Provider::Terminal => Some(terminal_quick_access::placeholder()),
             Provider::Editors(_) => Some(crate::nls::localize_key(Some("vs/workbench/browser/parts/editor/editor.contribution#editorQuickAccessPlaceholder"), editor_quick_access::PLACEHOLDER).into_owned()),
             Provider::Symbols => Some(crate::nls::localize_key(Some("vs/workbench/contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess#gotoSymbolQuickAccessPlaceholder"), goto_symbol::PLACEHOLDER).into_owned()),
             Provider::WorkspaceSymbols => Some(crate::nls::localize_key(Some("vs/workbench/contrib/search/browser/searchQuickAccess.contribution#symbolsQuickAccessPlaceholder"), workspace_symbols::PLACEHOLDER).into_owned()),
@@ -171,10 +163,6 @@ impl Provider {
 
 impl Workbench {
     pub(super) fn register_quick_access_commands(&mut self) {
-        self.commands.register("workbench.action.quickOpenTerm", |workbench, _, window, cx| {
-            workbench.show_quick_access(terminal_quick_access::TERMINAL_PREFIX, false, false, window, cx);
-            Outcome::done()
-        });
         self.commands.register("workbench.action.showCommands", |workbench, _, window, cx| {
             workbench.show_quick_access(COMMANDS_PREFIX, false, false, window, cx);
             Outcome::done()
@@ -345,10 +333,6 @@ impl Workbench {
                 Some((entries, accepts, false))
             }
             Provider::Files => self.file_picks(id, &filter, window, cx),
-            Provider::Terminal => {
-                let (entries, accepts) = self.terminal_picks(&filter);
-                Some((entries, accepts, false))
-            }
             Provider::Editors(prefix) => {
                 let (entries, accepts) = self.editor_picks(prefix, &filter);
                 Some((entries, accepts, false))
@@ -524,14 +508,6 @@ impl Workbench {
                 self.hide_quick_input_by_id(id, window, cx);
                 self.trigger_debug_pick(pick, window, cx);
             }
-            Event::TriggerItemButton(handle, button, _) if matches!(self.quick_access_pick(id, handle), Some(Accept::Terminal(_))) => {
-                let Some(Accept::Terminal(terminal)) = self.quick_access_pick(id, handle) else { return };
-                if self.trigger_terminal_pick_button(terminal, button, window, cx)
-                    && let Some(input) = self.quick_inputs.get_mut(id)
-                {
-                    input.remove_item(handle);
-                }
-            }
             Event::TriggerItemButton(handle, button, _) => {
                 let Some(Accept::Command { id: command, .. }) = self.quick_access_pick(id, handle) else { return };
                 if button == 0 {
@@ -583,7 +559,6 @@ impl Workbench {
             Accept::File { path, .. } => return self.open_file_pick(path, in_background, window, cx),
             Accept::Show { prefix, include_help } => return self.show_quick_access(prefix, true, include_help, window, cx),
             Accept::Position(position) => return self.go_to_location(position, in_background, false, window, cx),
-            Accept::Terminal(terminal) => return self.accept_terminal_pick(terminal, in_background, window, cx),
             Accept::Editor { group, model_id } => return self.accept_editor_pick(group, model_id, in_background, window, cx),
             Accept::Symbol(target) => return self.go_to_symbol(&target, in_background, false, window, cx),
             // `outline.reveal(element.element, {}, false, false)`.

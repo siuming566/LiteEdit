@@ -18,7 +18,7 @@ use crate::workbench::view_panes::{OPEN_EDITORS_VIEW, OUTLINE_VIEW, SCM_REPOSITO
 
 /// `ViewQuickAccessProvider.PREFIX`.
 pub const PREFIX: &str = "view ";
-pub const PLACEHOLDER: &str = "Type the name of a view, output channel or terminal to open.";
+pub const PLACEHOLDER: &str = "Type the name of a view or output channel to open.";
 
 /// What a view pick opens, besides a terminal.
 #[derive(Clone, Debug)]
@@ -109,14 +109,6 @@ impl Workbench {
                 if self.view_when_holds(&view, &when_context) {
                     picks.push(command(view.name, &title, format!("{}.focus", view.id)));
                 }
-            }
-        }
-
-        for (group_index, group) in self.terminal_view.group_instances().iter().enumerate() {
-            for (terminal_index, &id) in group.iter().enumerate() {
-                let Some(instance) = self.terminal_view.instance(id) else { continue };
-                let label = crate::nls::localize_args("vs/workbench/contrib/quickaccess/browser/viewQuickAccess#terminalTitle", "{0}: {1}", &[&format!("{}.{}", group_index + 1, terminal_index + 1), &instance.title()]);
-                picks.push(ViewPick { label, container_label: crate::nls::localize_key(Some("vs/workbench/contrib/quickaccess/browser/viewQuickAccess#terminals"), "Terminal").into_owned(), accept: Accept::Terminal(id) });
             }
         }
 

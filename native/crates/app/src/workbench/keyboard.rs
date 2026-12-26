@@ -309,13 +309,13 @@ impl Workbench {
             self.log_keybinding(&format!("| Converted keydown event - modifiers: [{}], code: {code}, keyCode: {} ('{}')", modifiers.join(","), chord.key, crate::keybindings::key_codes::KEY_CODES[chord.key].0));
         }
         // isKeyInComposition: the IME owns the keys while it composes.
-        if self.marked_text.is_some() || self.input_composing() || self.terminal_composing(window) {
+        if self.marked_text.is_some() || self.input_composing() {
             self.cancel_keybinding_repeat();
             self.log_keybinding("+ Ignoring keybinding dispatch because an IME composition is in progress.");
             return;
         }
         // The menu's own key handlers run before the window's keybindings.
-        if self.menubar_key(keystroke, window, cx) || self.context_menu_key(keystroke, window, cx) || self.custom_dialog_key(keystroke, window, cx) || self.accessible_view_key(keystroke, window, cx) || self.appearance_editor_key(keystroke, window, cx) || self.icon_select_box_key(keystroke, window, cx) || self.update_tooltip_key(keystroke, window, cx) || self.breadcrumbs_picker_key(keystroke, window, cx) {
+        if self.menubar_key(keystroke, window, cx) || self.context_menu_key(keystroke, window, cx) || self.custom_dialog_key(keystroke, window, cx) || self.accessible_view_key(keystroke, window, cx) || self.icon_select_box_key(keystroke, window, cx) || self.update_tooltip_key(keystroke, window, cx) || self.breadcrumbs_picker_key(keystroke, window, cx) {
             self.cancel_keybinding_repeat();
             cx.stop_propagation();
             return;
@@ -329,16 +329,6 @@ impl Workbench {
         if chord.is_modifier_key() && chord.dispatch().is_none() {
             if !is_modifier_name(keystroke) {
                 self.cancel_keybinding_repeat();
-            }
-            // XKB names composed and non-US characters by keysym (aacute, numerosign).
-            // Only plain text and Shift belong to the terminal's unknown-key fallback.
-            if !is_modifier_name(keystroke)
-                && self.keybindings.chords.is_empty()
-                && (!cfg!(target_os = "linux") || keystroke.modifiers.is_subset_of(&gpui::Modifiers::shift()))
-                && self.terminal_key(keystroke, &Resolution::NoMatchingKb, window, cx)
-            {
-                cx.stop_propagation();
-                return;
             }
             self.log_keybinding("\\ Keyboard event cannot be dispatched in keydown phase.");
             if is_lone_modifier_up(keystroke) {
@@ -362,10 +352,6 @@ impl Workbench {
             return;
         }
         if self.modal_blocks_command(&resolution, window) {
-            cx.stop_propagation();
-            return;
-        }
-        if !in_chord_mode && self.terminal_key(keystroke, &resolution, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -543,7 +529,6 @@ impl Workbench {
     pub(super) fn key_up(&mut self, event: &gpui::KeyUpEvent, window: &Window, cx: &mut Context<Self>) {
         self.reset_keybinding_hold_mode(cx);
         self.single_modifier_key_up(&event.keystroke);
-        self.terminal_key_up(&event.keystroke, window, cx);
     }
 
     /// `_resetKeybindingHoldMode`, on every key up.
@@ -722,11 +707,8 @@ impl Workbench {
         // views.ts `FocusedViewContext` is '' while no view has focus, so `focusedView != ''` is false then.
         let focused_view = self.focused_movable_view(window);
         context.insert("focusedView".into(), json!(focused_view.unwrap_or_default()));
-        // contextkeys.ts `PanelFocusContext`: the focus is in the panel part. A terminal editor shares the terminal
-        // view's focus but sits in the editor part.
-        let terminal_editor_focused = self.terminal_view.active_editor.is_some() && self.terminal_view.focus.is_focused(window);
         let panel_focused = self.focused_part_but_editor(focused_view, window) == Some(Some(super::part_navigation::FocusPart::Panel));
-        context.insert("panelFocus".into(), json!(panel_focused && !terminal_editor_focused));
+        context.insert("panelFocus".into(), json!(panel_focused));
         context.insert("statusBarFocused".into(), json!(self.status_bar_focus.is_focused(window)));
         self.editor_groups_context(&mut context);
         self.auxiliary_window_context(window, &mut context);
@@ -907,8 +889,6 @@ impl Workbench {
         self.settings_editor_context(window, &mut context);
         self.search_editor_context(window, &mut context);
         self.output_context(window, &mut context);
-        self.terminal_context(window, &mut context);
-        self.task_context(&mut context);
         self.timeline_context(window, &mut context);
         self.accessibility_context(&mut context);
         context

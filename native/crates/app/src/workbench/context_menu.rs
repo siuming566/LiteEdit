@@ -339,7 +339,6 @@ impl Workbench {
     pub(super) fn hide_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(menu) = self.context_menu.take() else { return };
         self.extensions_viewlet.menu_store = None;
-        self.appearance_editor.menu_terminal = None;
         self.webview_context_menu_hidden();
         // The appearance panel's icon search takes the focus inside the menu.
         if menu.focus.contains_focused(window, cx) {
@@ -458,10 +457,8 @@ impl Workbench {
         }
         // A manage menu's store (and a terminal tab menu's target) reaches the command it runs, and no later one.
         let menu_store = self.extensions_viewlet.menu_store.take();
-        let menu_terminal = self.appearance_editor.menu_terminal.take();
         self.hide_context_menu(window, cx);
         self.extensions_viewlet.menu_store = menu_store;
-        self.appearance_editor.menu_terminal = menu_terminal;
         let outcome = match item_run {
             Some(run) => {
                 run(self, window, cx);
@@ -470,7 +467,6 @@ impl Workbench {
             None => Some(self.execute_command(&id, args, window, cx)),
         };
         self.extensions_viewlet.menu_store = None;
-        self.appearance_editor.menu_terminal = None;
         if let Some(outcome) = outcome {
             super::keyboard::report_failure(outcome, cx);
         }

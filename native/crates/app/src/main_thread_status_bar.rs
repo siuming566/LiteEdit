@@ -59,40 +59,6 @@ pub fn set_or_update_entry(entries: &mut Vec<StatusEntry>, mut entry: StatusEntr
     entries.insert(index, entry);
 }
 
-/// `$setEntry(entryId, id, extensionId, name, text, tooltip, hasTooltipProvider, command, color, backgroundColor,
-/// alignLeft, priority, accessibilityInformation)`.
-fn entry_from_args(args: &[Value]) -> StatusEntry {
-    // An extension can send fewer arguments than the method takes, so a missing one reads as null rather than
-    // indexing out of bounds and aborting the window (#629).
-    const NULL: Value = Value::Null;
-    let at = |index: usize| args.get(index).unwrap_or(&NULL);
-    let extension_id = at(2).as_str();
-    let tooltip = match at(5) {
-        Value::String(text) => Some(Value::String(text.clone())),
-        Value::Object(markdown) if markdown.get("value").and_then(Value::as_str).is_some() => Some(at(5).clone()),
-        _ => None,
-    };
-    let command = match at(7) {
-        Value::Null => None,
-        command => Some(json!({ "id": command["id"], "arguments": command["arguments"] })),
-    };
-    StatusEntry {
-        entry_id: at(0).as_str().unwrap_or_default().to_owned(),
-        extension_id: extension_id.map(str::to_owned),
-        id: at(1).as_str().unwrap_or_default().to_owned(),
-        name: at(3).as_str().unwrap_or_default().to_owned(),
-        text: at(4).as_str().unwrap_or_default().to_owned(),
-        tooltip,
-        command,
-        color: Some(at(8).clone()).filter(|color| !color.is_null()),
-        background_color: Some(at(9).clone()).filter(|color| !color.is_null()),
-        kind: None,
-        align_left: at(10).as_bool() == Some(true),
-        priority: at(11).as_f64().unwrap_or(0.),
-        secondary: extension_id.map_or(0, string_hash),
-        show_progress: false,
-    }
-}
 
 /// base/common/hash.ts `hash(string)`.
 pub(crate) fn string_hash(text: &str) -> i32 {
@@ -162,46 +128,9 @@ fn is_user_friendly_entry(item: &Value) -> bool {
         && (item["accessibilityInformation"].is_null() || item["accessibilityInformation"]["label"].is_string())
 }
 
-/// mainThreadStatusBar.ts `asDto`, with the static entry's accessibility information from its contribution.
-pub fn static_entry_dtos(extensions: &[ScannedExtension]) -> Vec<Value> {
-    let accessibility = |entry_id: &str| {
-        extensions.iter().find_map(|extension| {
-            let items = &extension.description["contributes"]["statusBarItems"];
-            let items = items.as_array().cloned().unwrap_or_else(|| vec![items.clone()]);
-            items.into_iter().find(|item| format!("{}.{}", extension.id.to_lowercase(), item["id"].as_str().unwrap_or_default()) == entry_id).map(|item| item["accessibilityInformation"].clone())
-        })
-    };
-    static_entries(extensions)
-        .into_iter()
-        .map(|entry| {
-            let mut dto = json!({ "entryId": entry.entry_id, "name": entry.name, "text": entry.text, "priority": entry.priority, "alignLeft": entry.align_left });
-            if let Some(tooltip) = entry.tooltip {
-                dto["tooltip"] = tooltip;
-            }
-            if let Some(command) = entry.command {
-                dto["command"] = command;
-            }
-            if let Some(info) = accessibility(&dto["entryId"].as_str().unwrap_or_default().to_owned()).filter(|info| !info.is_null()) {
-                dto["accessibilityInformation"] = json!({ "label": info["label"], "role": info["role"] });
-            }
-            dto
-        })
-        .collect()
-}
 
 impl Workbench {
-    /// `$setEntry`: defines or updates the entry; `$disposeEntry` removes it.
-    pub(crate) fn set_extension_status_entry(&mut self, args: &[Value], cx: &mut Context<Self>) -> Outcome {
-        set_or_update_entry(&mut self.status_entries, entry_from_args(args));
-        cx.notify();
-        Outcome::done()
-    }
 
-    pub(crate) fn dispose_extension_status_entry(&mut self, args: &[Value], cx: &mut Context<Self>) -> Outcome {
-        self.status_entries.retain(|entry| Some(entry.entry_id.as_str()) != args.first().and_then(Value::as_str));
-        cx.notify();
-        Outcome::done()
-    }
 }
 
 #[cfg(test)]

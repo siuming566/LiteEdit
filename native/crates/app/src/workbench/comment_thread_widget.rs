@@ -331,9 +331,6 @@ impl Workbench {
         self.form_editor(self.focused_comment_form()?)
     }
 
-    pub(super) fn comment_editor_text(&self) -> String {
-        self.focused_comment_form().map(|form| self.form_text(form)).unwrap_or_default()
-    }
 
     /// The reply form of `thread` (`comment` None), or the edit form of its comment `comment`.
     pub(super) fn comment_form(&self, controller: u64, thread: u64, comment: Option<u64>) -> Option<&Reply> {
@@ -470,22 +467,6 @@ impl Workbench {
         .detach();
     }
 
-    /// `editor.action.submitComment` (Cmd+Enter in the reply's editor): a typed reply runs the first form action.
-    pub(super) fn submit_comment_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((controller, thread)) = self.focused_comment_form().filter(|form| form.comment.is_none()).map(|form| (form.controller, form.thread)) else { return };
-        if self.comment_editor_text().is_empty() {
-            return;
-        }
-        let Some(state) = self.comment_thread(controller, thread) else { return };
-        let context = self.comment_thread_context(controller, state, window);
-        let first = menu_actions(&self.menus, MenuId::CommentThreadActions, &context).into_iter().find_map(|action| match action {
-            MenuAction::Command { id, enabled: true, .. } => Some(id),
-            _ => None,
-        });
-        if let Some(id) = first {
-            self.run_comment_reply_action(&id, controller, thread, window, cx);
-        }
-    }
 
     pub(super) fn comment_thread_widgets(&self, editor: &OpenEditor, content_left: f32, char_width: f32, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let widgets = self.comments.widgets.iter().filter(|widget| widget.model_id == editor.model_id);
@@ -977,54 +958,7 @@ impl Workbench {
         }
     }
 
-    /// New comments have no published thread to trigger creation of the reply form.
-    pub(super) fn request_pending_comment_templates(&mut self, controller: u64, owner: &str) {
-        let templates: Vec<_> = self.comments.pending.iter().filter(|draft| !draft.is_reply && draft.unique_owner == owner).map(|draft| (draft.uri.clone(), draft.range.clone().unwrap_or_default())).collect();
-        for (uri, range) in templates {
-            self.create_comment_thread_template(controller, uri, range);
-        }
-    }
 
-    /// commentsController.ts resumePendingComment. A reply replaces the draft at its
-    /// range. Reconcile overlapping drafts of a new comment without duplicating text.
-    pub(super) fn resume_pending_comment(&mut self, controller: u64, thread: u64, cx: &mut Context<Self>) -> bool {
-        if self.comments.pending.is_empty() {
-            return false;
-        }
-        let Some(owner) = self.comments.controllers.iter().find(|owner| owner.handle == controller) else { return false };
-        let key = format!("{}-{}", owner.id, owner.extension_id);
-        let Some(target) = self.comment_thread(controller, thread) else { return false };
-        let Some(uri) = crate::references_model::uri_key(&target.resource) else { return false };
-        let range = target.range.clone();
-        let matches = |draft: &PendingThread| draft.unique_owner == key && draft.range == range && crate::references_model::uri_key(&draft.uri).as_ref() == Some(&uri);
-        let mut merged: Option<PendingComment> = None;
-        self.comments.pending.retain(|draft| {
-            if !matches(draft) {
-                return true;
-            }
-            let incoming = &draft.comment;
-            match merged.as_mut() {
-                Some(existing) if !draft.is_reply && !incoming.body.contains(&existing.body) => {
-                    if !existing.body.contains(&incoming.body) {
-                        existing.body.push('\n');
-                        existing.body.push_str(&incoming.body);
-                        existing.cursor = incoming.cursor.clone();
-                    }
-                }
-                _ => merged = Some(incoming.clone()),
-            }
-            false
-        });
-        let Some(draft) = merged else { return false };
-        self.comment_thread_mut(controller, thread).expect("matched thread").revealed = true;
-        let model = self.create_comment_editor(controller, thread, None, &draft.body, cx);
-        if let Some(editor) = self.editors.code_editor_mut(model) {
-            let line = draft.cursor.line_number.saturating_sub(1).min(editor.document().lines.len().saturating_sub(1));
-            let column = crate::editor::char_column(&editor.document().lines[line], draft.cursor.column.saturating_sub(1));
-            editor.set_selections(vec![Selection::caret(Position::new(line, column))]);
-        }
-        true
-    }
 
     /// commentReply.ts `limitEditorHeight`: caps the reply editor at `max_growth` above its current height.
     /// Returns the height delta. A shorter editor reveals its caret.

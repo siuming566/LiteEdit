@@ -279,19 +279,6 @@ impl Workbench {
         }
     }
 
-    /// `ShowDebugHoverAction` (`editor.debug.action.showDebugHover`): the hover at the cursor, focused.
-    pub(super) fn register_debug_hover_commands(&mut self) {
-        self.commands.register("editor.debug.action.showDebugHover", |workbench, _, window, cx| {
-            if workbench.debug.state() != State::Inactive
-                && let Some(editor) = workbench.editors.active()
-            {
-                let head = editor.selection().head;
-                let position = Anchor { model_id: editor.model_id, line: head.line, start: head.column, end: head.column };
-                workbench.show_debug_hover(position, true, None, window, cx);
-            }
-            crate::commands::Outcome::done()
-        });
-    }
 
     /// The scroll of the hover's editor moved, it switched models, or the focused frame changed: `hideHoverWidget`.
     pub(super) fn follow_debug_hover_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {

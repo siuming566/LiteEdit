@@ -333,8 +333,7 @@ impl Workbench {
             self.load_timeline(true, Some(vec![source]), super::timeline_view::TRIGGER_AUTOMATIC, cx);
         }
         if affects(change, "terminal.integrated") {
-            self.configure_terminals();
-        }
+            }
         if affects(change, "editor.defaultFormatter") {
             self.refresh_language_status(cx);
         }

@@ -73,29 +73,6 @@ fn binding_key(view_type: &str, notebook: &str) -> String {
 }
 
 impl Kernels {
-    /// `$addKernel`; notebooks bound to a kernel of its id bind to it (`_tryAutoBindNotebook`).
-    pub fn add(&mut self, handle: u64, data: &Value) -> Vec<Association> {
-        let text = |key: &str| data[key].as_str().map(str::to_owned);
-        let kernel = Kernel {
-            handle,
-            id: text("id").unwrap_or_default(),
-            extension: data["extensionId"]["value"].as_str().unwrap_or_default().to_owned(),
-            notebook_type: text("notebookType").unwrap_or_default(),
-            label: text("label").unwrap_or_default(),
-            description: text("description"),
-            detail: text("detail"),
-            supported_languages: languages(&data["supportedLanguages"]),
-            supports_interrupt: data["supportsInterrupt"] == true,
-            supports_execution_order: data["supportsExecutionOrder"] == true,
-            preloads: data["preloads"].as_array().into_iter().flatten().map(|preload| preload["uri"].clone()).collect(),
-            extension_location: data["extensionLocation"].clone(),
-            has_variable_provider: data["hasVariableProvider"] == true,
-            priorities: HashMap::new(),
-        };
-        let associations = self.bindings.values().filter(|(id, _)| *id == kernel.id).map(|(_, notebook)| Association { kernel_handle: handle, notebook: notebook.clone(), selected: true }).collect();
-        self.kernels.push(kernel);
-        associations
-    }
 
     /// `_tryAutoBindNotebook` of an added notebook: a kernel it is bound to (preselected) hears of it.
     pub fn notebook_added(&self, view_type: &str, notebook: &str) -> Vec<Association> {
@@ -104,46 +81,8 @@ impl Kernels {
         all.iter().filter(|kernel| kernel.id == *id).map(|kernel| Association { kernel_handle: kernel.handle, notebook: uri.clone(), selected: true }).collect()
     }
 
-    /// `$updateKernel`.
-    pub fn update(&mut self, handle: u64, data: &Value) {
-        let Some(kernel) = self.kernels.iter_mut().find(|kernel| kernel.handle == handle) else { return };
-        if let Some(label) = data["label"].as_str() {
-            kernel.label = label.to_owned();
-        }
-        if !data["description"].is_null() {
-            kernel.description = data["description"].as_str().map(str::to_owned);
-        }
-        if !data["detail"].is_null() {
-            kernel.detail = data["detail"].as_str().map(str::to_owned);
-        }
-        if data.get("supportedLanguages").is_some_and(|languages| !languages.is_null()) {
-            kernel.supported_languages = languages(&data["supportedLanguages"]);
-        }
-        if let Some(interrupt) = data["supportsInterrupt"].as_bool() {
-            kernel.supports_interrupt = interrupt;
-        }
-        if let Some(order) = data["supportsExecutionOrder"].as_bool() {
-            kernel.supports_execution_order = order;
-        }
-        if let Some(has_variable_provider) = data["hasVariableProvider"].as_bool() {
-            kernel.has_variable_provider = has_variable_provider;
-        }
-    }
 
-    /// `$removeKernel`: its notebooks hear they are no longer bound; the bindings stay.
-    pub fn remove(&mut self, handle: u64) -> Vec<Association> {
-        let Some(index) = self.kernels.iter().position(|kernel| kernel.handle == handle) else { return Vec::new() };
-        let kernel = self.kernels.remove(index);
-        self.bindings.values().filter(|(id, _)| *id == kernel.id).map(|(_, notebook)| Association { kernel_handle: handle, notebook: notebook.clone(), selected: false }).collect()
-    }
 
-    pub fn update_priority(&mut self, handle: u64, notebook: &str, value: Option<i64>) {
-        let Some(kernel) = self.kernels.iter_mut().find(|kernel| kernel.handle == handle) else { return };
-        match value {
-            Some(value) => _ = kernel.priorities.insert(notebook.to_owned(), value),
-            None => _ = kernel.priorities.remove(notebook),
-        }
-    }
 
     /// `getMatchingKernel`: the kernels for the notebook, by affinity, then type match, then label; and the bound one.
     pub fn matching(&self, view_type: &str, notebook: &str) -> (Vec<&Kernel>, Option<&Kernel>) {
@@ -212,9 +151,6 @@ impl Kernels {
     }
 }
 
-fn languages(value: &Value) -> Vec<String> {
-    value.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
-}
 
 /// `$acceptNotebookAssociation` arguments.
 pub fn association_args(association: &Association) -> Vec<Value> {

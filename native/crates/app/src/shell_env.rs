@@ -143,7 +143,24 @@ fn system_shell(env: &HashMap<String, String>) -> String {
 
 /// `os.userInfo().shell`.
 fn passwd_shell() -> Option<String> {
-    crate::terminal::profiles::login_shell().filter(|shell| !shell.is_empty())
+    // SAFETY: passwd is integers and pointers, valid when zeroed.
+    let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut buffer = vec![0; 1024];
+    let mut found = std::ptr::null_mut();
+    // getpwuid_r, not getpwuid: getpwuid's static buffer races with a call on another thread.
+    loop {
+        // SAFETY: `entry` and `found` are locals the call fills; `buffer` is writable for the length given.
+        let status = unsafe { libc::getpwuid_r(libc::getuid(), &mut entry, buffer.as_mut_ptr(), buffer.len(), &mut found) };
+        if status != libc::ERANGE {
+            break;
+        }
+        buffer.resize(buffer.len() * 2, 0);
+    }
+    if found.is_null() || entry.pw_shell.is_null() {
+        return None;
+    }
+    // SAFETY: getpwuid_r found the entry, so `pw_shell` is a NUL-terminated string inside `buffer`, alive here.
+    Some(unsafe { std::ffi::CStr::from_ptr(entry.pw_shell) }.to_string_lossy().into_owned()).filter(|shell| !shell.is_empty())
 }
 
 /// The shell branches of `doResolveUnixShellEnv`. Upstream runs Electron as node to print

@@ -19,40 +19,12 @@ use crate::menus::{MenuAction, MenuId, menu_actions};
 #[cfg(test)]
 mod tests;
 
-/// `languages.CommentMode.Editing`.
-const EDITING: u64 = 0;
 /// review.css `.comment-reactions`: 8px above the 25px row.
 pub(super) const REACTIONS_ROW: f32 = 8. + 25.;
 /// review.css `.review-widget .action-item`: each reaction and the picker are action items 4px after the previous.
 const ACTION_ITEM_MARGIN: f32 = 4.;
 
 impl Workbench {
-    /// `CommentNode.update` on a mode change: a comment switched to Editing opens its edit form with its text, one
-    /// switched back closes it. A comment new to the thread keeps its body (`switchToEditMode` runs on changes only).
-    pub(super) fn sync_comment_edits(&mut self, controller: u64, thread: u64, before: &[Value], window: &mut Window, cx: &mut Context<Self>) {
-        let Some(state) = self.comment_thread(controller, thread) else { return };
-        let mut opened = Vec::new();
-        let mut closed = Vec::new();
-        for comment in &state.comments {
-            let Some(old) = before.iter().find(|old| old["uniqueIdInThread"] == comment["uniqueIdInThread"]) else { continue };
-            if comment["mode"].is_null() || comment["mode"] == old["mode"] {
-                continue;
-            }
-            let id = comment["uniqueIdInThread"].as_u64().unwrap_or_default();
-            match comment["mode"].as_u64() == Some(EDITING) {
-                true => opened.push((id, comment_text(comment))),
-                false => closed.push(id),
-            }
-        }
-        for id in closed {
-            if self.close_comment_editor(controller, thread, Some(id)).is_some() {
-                self.editors_changed(cx);
-            }
-        }
-        for (id, text) in opened {
-            self.open_comment_editor(controller, thread, Some(id), &text, window, cx);
-        }
-    }
 
     /// The context of a comment's menus: the thread's keys and `comment`, its `contextValue`.
     fn comment_context(&self, controller: u64, thread: &Thread, comment: &Value, window: &Window) -> crate::contextkey::KeyContext {
@@ -84,20 +56,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// `editor.action.submitComment` in an edit form: its first enabled action runs.
-    pub(super) fn submit_comment_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((controller, thread_handle, Some(comment_id))) = self.focused_comment_form().map(|form| (form.controller, form.thread, form.comment)) else { return };
-        let Some(thread) = self.comment_thread(controller, thread_handle) else { return };
-        let Some(comment) = thread.comments.iter().find(|comment| comment["uniqueIdInThread"].as_u64() == Some(comment_id)) else { return };
-        let context = self.comment_context(controller, thread, comment, window);
-        let first = menu_actions(&self.menus, MenuId::CommentActions, &context).into_iter().find_map(|action| match action {
-            MenuAction::Command { id, enabled: true, .. } => Some(id),
-            _ => None,
-        });
-        if let Some(id) = first {
-            self.run_comment_edit_action(&id, controller, thread_handle, comment_id, window, cx);
-        }
-    }
 
     /// `commentService.toggleReaction`: the controller's reaction handler adds or removes the user's reaction.
     fn toggle_comment_reaction(&mut self, controller: u64, thread: u64, comment: &Value, reaction: &Value) {

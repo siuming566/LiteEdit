@@ -37,7 +37,6 @@ pub enum Owner {
     /// A picker of output channels, with what accepting each item does.
     Output(Vec<crate::workbench::output_actions::OutputPick>),
     /// The terminal profile picker or rename input.
-    Terminal(crate::workbench::terminal_view::TerminalInput),
     /// The `workbench.action.reopenWithEditor` picker.
     OpenWith(crate::workbench::custom_editors::OpenWithPicker),
     /// The `imagePreview.selectZoomLevel` picker.
@@ -86,10 +85,6 @@ pub enum Owner {
     MeteredConnection,
     /// A pick or input of the debug start flow, answered with the picked handle or the typed value.
     Debug(Option<futures::channel::oneshot::Sender<Option<String>>>),
-    /// A task picker (run, build, test, terminate, restart).
-    Tasks(crate::workbench::task_quick_pick::TaskPicker),
-    /// The template picker of a tasks.json file (a folder's or the profile's).
-    TaskTemplates(std::path::PathBuf),
     /// `workbench.action.customizeLayout`.
     CustomizeLayout(crate::workbench::customize_layout::CustomizeLayoutPicker),
     /// The name input of New Layout... and Rename Layout...
@@ -97,143 +92,9 @@ pub enum Owner {
 }
 
 impl Workbench {
-    pub fn handle_quick_open_request(&mut self, request: ForwardedRequest, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
-        let arg = |index: usize| request.args.get(index).cloned().unwrap_or(Value::Null);
-        match request.method.as_str() {
-            "$show" => return self.show_pick(arg(0).as_i64().unwrap_or_default(), &arg(1), request.req, window, cx),
-            "$setItems" => {
-                let instance = arg(0).as_i64().unwrap_or_default();
-                let items: Vec<_> = arg(1).as_array().into_iter().flatten().map(|item| quick_input::entry_from_transfer(item, self.workspace())).collect();
-                if let Some(input) = self.quick_inputs.find_mut(|owner| matches!(owner, Owner::Pick { instance: pick, .. } if *pick == instance)) {
-                    // pick(): the items arrive, the progress stops, and checked items start selected.
-                    input.busy = false;
-                    input.set_items(items);
-                    input.select_picked_items();
-                }
-            }
-            "$setError" => {
-                let instance = arg(0).as_i64().unwrap_or_default();
-                if let Some(id) = self.quick_inputs.find_id(|owner| matches!(owner, Owner::Pick { instance: pick, .. } if *pick == instance)) {
-                    if let Some(Owner::Pick { reply, .. }) = self.quick_inputs.owner_mut(id) {
-                        resolve(reply, Err(arg(1)));
-                    }
-                    self.hide_quick_input_by_id(id, window, cx);
-                }
-            }
-            "$input" => return self.show_input_box(&arg(0), arg(1).as_bool().unwrap_or(false), request.req, window, cx),
-            "$createOrUpdate" => self.create_or_update_quick_input(&arg(0), window, cx),
-            "$dispose" => {
-                let session = arg(0).as_i64().unwrap_or_default();
-                if let Some(id) = self.quick_inputs.find_id(|owner| matches!(owner, Owner::Session(s) if *s == session)) {
-                    self.dispose_quick_input(id, window, cx);
-                }
-            }
-            "$cancel" => {
-                // The host cancelled the token of a `$show` or `$input` request: its quick input hides.
-                let req = request.req;
-                if let Some(id) = self.quick_inputs.find_id(|owner| matches!(owner, Owner::Pick { req: r, .. } | Owner::Input { req: r, .. } if *r == req)) {
-                    self.hide_quick_input_by_id(id, window, cx);
-                }
-            }
-            _ => {}
-        }
-        self.flush_quick_input_events(window, cx);
-        Outcome::done()
-    }
 
-    /// `$show` and `quickInputService.pick`: the pick shows busy until `$setItems` brings its items.
-    fn show_pick(&mut self, instance: i64, options: &Value, req: u32, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
-        let (sender, receiver) = oneshot::channel();
-        let mut input = QuickInput::new(0, Kind::QuickPick);
-        input.title = options["title"].as_str().map(str::to_owned);
-        input.can_select_many = options["canPickMany"].as_bool().unwrap_or(false);
-        input.placeholder = options["placeHolder"].as_str().map(str::to_owned);
-        input.prompt = options["prompt"].as_str().map(str::to_owned);
-        input.ignore_focus_out = options["ignoreFocusLost"].as_bool().unwrap_or(false);
-        input.match_on_description = options["matchOnDescription"].as_bool().unwrap_or(false);
-        input.match_on_detail = options["matchOnDetail"].as_bool().unwrap_or(false);
-        input.busy = true;
-        let id = self.quick_inputs.add(input, Owner::Pick { instance, req, reply: Some(sender) });
-        self.show_quick_input(id, window, cx);
-        self.flush_quick_input_events(window, cx);
-        Outcome::Pending(receiver)
-    }
 
-    /// `$input` and `quickInputService.input`.
-    fn show_input_box(&mut self, options: &Value, validate: bool, req: u32, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
-        let (sender, receiver) = oneshot::channel();
-        let mut input = QuickInput::new(0, Kind::InputBox);
-        input.title = options["title"].as_str().map(str::to_owned);
-        input.input_box.value = options["value"].as_str().unwrap_or_default().to_owned();
-        input.value_selection = selection_range(&options["valueSelection"]);
-        input.prompt = options["prompt"].as_str().map(str::to_owned);
-        input.placeholder = options["placeHolder"].as_str().map(str::to_owned);
-        input.password = options["password"].as_bool().unwrap_or(false);
-        input.ignore_focus_out = options["ignoreFocusOut"].as_bool().unwrap_or(false);
-        let id = self.quick_inputs.add(input, Owner::Input { req, reply: Some(sender), validate, validated: None });
-        self.show_quick_input(id, window, cx);
-        if validate {
-            let value = self.quick_inputs.get(id).map(|input| input.input_box.value.clone()).unwrap_or_default();
-            self.validate_input(id, value, false, window, cx);
-        }
-        self.flush_quick_input_events(window, cx);
-        Outcome::Pending(receiver)
-    }
 
-    /// `$createOrUpdate`: applies the properties in the order the host sent them.
-    fn create_or_update_quick_input(&mut self, params: &Value, window: &mut Window, cx: &mut Context<Self>) {
-        let session = params["id"].as_i64().unwrap_or_default();
-        let id = match self.quick_inputs.find_id(|owner| matches!(owner, Owner::Session(s) if *s == session)) {
-            Some(id) => id,
-            None => {
-                let kind = if params["type"] == "quickPick" { Kind::QuickPick } else { Kind::InputBox };
-                self.quick_inputs.add(QuickInput::new(0, kind), Owner::Session(session))
-            }
-        };
-        let workspace = self.workspace().cloned();
-        let Value::Object(params) = params else { return };
-        for (key, value) in params {
-            let Some(input) = self.quick_inputs.get_mut(id) else { return };
-            let text = || value.as_str().map(str::to_owned);
-            let flag = || value.as_bool().unwrap_or(false);
-            let handles = || value.as_array().into_iter().flatten().filter_map(Value::as_i64).collect::<Vec<_>>();
-            match key.as_str() {
-                "id" | "type" => {}
-                "visible" if flag() => self.show_quick_input(id, window, cx),
-                "visible" => self.hide_quick_input_by_id(id, window, cx),
-                "items" => input.set_items(value.as_array().into_iter().flatten().map(|item| quick_input::entry_from_transfer(item, workspace.as_ref())).collect()),
-                "activeItems" => input.set_active_items(&handles()),
-                "selectedItems" => input.set_selected_items(&handles()),
-                "buttons" => input.buttons = value.as_array().into_iter().flatten().map(quick_input::button_from_transfer).collect(),
-                "title" => input.title = text(),
-                "description" => input.description = text(),
-                "step" => input.step = value.as_u64(),
-                "totalSteps" => input.total_steps = value.as_u64(),
-                "enabled" => input.enabled = flag(),
-                "busy" => input.busy = flag(),
-                "ignoreFocusOut" => input.ignore_focus_out = flag(),
-                "value" => input.set_value(text().unwrap_or_default()),
-                "valueSelection" => input.set_value_selection(selection_range(value)),
-                "placeholder" => input.placeholder = text(),
-                "prompt" => input.prompt = text(),
-                "password" => input.password = flag(),
-                "validationMessage" => input.validation_message = text(),
-                "severity" => input.severity = severity(value),
-                "canSelectMany" => input.can_select_many = flag(),
-                "matchOnDescription" => input.match_on_description = flag(),
-                "matchOnDetail" => input.match_on_detail = flag(),
-                "matchOnLabel" => input.match_on_label = value.as_bool().unwrap_or(true),
-                "sortByLabel" => input.sort_by_label = value.as_bool().unwrap_or(true),
-                "hideInput" => input.hide_input = flag(),
-                "keepScrollPosition" => input.keep_scroll_position = flag(),
-                _ => {}
-            }
-            if let Some(input) = self.quick_inputs.get_mut(id) {
-                input.update();
-            }
-        }
-        cx.notify();
-    }
 
     /// The events of the quick inputs go to their owners, in the order they happened.
     pub fn deliver_quick_input_event(&mut self, id: i64, event: Event, window: &mut Window, cx: &mut Context<Self>) {
@@ -265,7 +126,6 @@ impl Workbench {
             Owner::EditorStatus(_) => self.editor_status_event(id, event, window, cx),
             Owner::ResizeColumn(_) => self.resize_column_event(id, event, window, cx),
             Owner::Output(_) => self.output_pick_event(id, event, window, cx),
-            Owner::Terminal(_) => self.terminal_input_event(id, event, window, cx),
             Owner::OpenWith(_) => self.open_with_picker_event(id, event, window, cx),
             Owner::ImageZoom => self.image_zoom_picker_event(id, event, window, cx),
             Owner::RecentlyOpened(_) => self.recently_opened_event(id, event, window, cx),
@@ -282,8 +142,6 @@ impl Workbench {
             Owner::SimpleFileDialogPrompt(_) => self.simple_file_dialog_prompt_event(id, event, window, cx),
             Owner::DisplayLanguage(_) => self.display_language_pick_event(id, event, window, cx),
             Owner::Debug(_) => self.debug_pick_event(id, event, window, cx),
-            Owner::Tasks(_) => self.task_pick_event(id, event, window, cx),
-            Owner::TaskTemplates(_) => self.task_template_event(id, event, window, cx),
             Owner::CustomizeLayout(_) => self.customize_layout_event(id, event, window, cx),
             Owner::LayoutName(_) => self.layout_name_event(id, event, window, cx),
             Owner::ProfileTemplateImport => self.profile_template_import_event(id, event, window, cx),
@@ -469,7 +327,3 @@ fn severity(value: &Value) -> Severity {
     }
 }
 
-fn selection_range(value: &Value) -> Option<(usize, usize)> {
-    let range = value.as_array()?;
-    Some((range.first()?.as_u64()? as usize, range.get(1)?.as_u64()? as usize))
-}

@@ -82,73 +82,6 @@ impl super::testing_service::TestingService {
 }
 
 impl Workbench {
-    pub(super) fn register_testing_continuous_commands(&mut self) {
-        self.commands.register("testing.startContinuousRun", |workbench, _, window, cx| {
-            let last_run = workbench.last_continuous_run_profile_ids();
-            let profiles: Vec<ProfileKey> = workbench.testing.profiles.iter().filter(|profile| last_run.contains(&profile.profile_id)).map(|profile| (profile.controller_id.clone(), profile.profile_id)).collect();
-            if !profiles.is_empty() {
-                workbench.start_continuous_run(ContinuousProfiles::Profiles(profiles), "", window, cx);
-                return Outcome::done();
-            }
-            let picked = workbench.select_continuous_run_profiles(None, window, cx);
-            cx.spawn_in(window, async move |this, cx| {
-                let profiles = picked.await;
-                if !profiles.is_empty() {
-                    let _ = this.update_in(cx, |workbench, window, cx| workbench.start_continuous_run(ContinuousProfiles::Profiles(profiles), "", window, cx));
-                }
-            })
-            .detach();
-            Outcome::done()
-        });
-        // `ContinuousRunUsingProfileTestAction`: a picker of the test's controller's profiles for each test.
-        self.commands.register("testing.continuousRunUsingForTest", |_, args, window, cx| {
-            let ids = super::testing_item_menu::test_ids(&args);
-            cx.spawn_in(window, async move |this, cx| {
-                for id in ids {
-                    let Ok(picked) = this.update_in(cx, |workbench, window, cx| workbench.select_continuous_run_profiles(Some(root_id(&id)), window, cx)) else { return };
-                    let profiles = picked.await;
-                    if !profiles.is_empty() {
-                        let _ = this.update_in(cx, |workbench, window, cx| workbench.start_continuous_run(ContinuousProfiles::Profiles(profiles), &id, window, cx));
-                    }
-                }
-            })
-            .detach();
-            Outcome::done()
-        });
-        self.commands.register("testing.stopContinuousRun", |workbench, _, _, cx| {
-            workbench.stop_continuous_run("", cx);
-            Outcome::done()
-        });
-        self.commands.register("testing.toggleContinuousRunForTest", |workbench, args, window, cx| {
-            for id in super::testing_item_menu::test_ids(&args) {
-                match workbench.testing.is_continuous_for(&id) {
-                    true => workbench.stop_continuous_run(&id, cx),
-                    false => workbench.start_continuous_run(ContinuousProfiles::Group(GROUP_RUN), &id, window, cx),
-                }
-            }
-            Outcome::done()
-        });
-        // testing.contribution.ts: what the host's `TestRunProfile` continuous runs call.
-        self.commands.register("testing.startContinuousRunFromExtension", |workbench, args, window, cx| {
-            let (controller, profile_id) = (args[0]["controllerId"].as_str().unwrap_or_default(), args[0]["profileId"].as_i64());
-            let Some(profile) = workbench.testing.profiles.iter().find(|profile| profile.controller_id == controller && Some(profile.profile_id) == profile_id) else { return Outcome::done() };
-            if !profile.supports_continuous_run {
-                return Outcome::done();
-            }
-            let key = (profile.controller_id.clone(), profile.profile_id);
-            let tests: Vec<String> = args[1].as_array().into_iter().flatten().filter_map(|test| workbench.testing.collection.items.get(test["extId"].as_str()?)).filter(|test| profile.can_run(test)).map(|test| test.id.clone()).collect();
-            for test in tests {
-                workbench.start_continuous_run(ContinuousProfiles::Profiles(vec![key.clone()]), &test, window, cx);
-            }
-            Outcome::done()
-        });
-        self.commands.register("testing.stopContinuousRunFromExtension", |workbench, args, _, cx| {
-            for test in args[0].as_array().into_iter().flatten() {
-                workbench.stop_continuous_run(test["extId"].as_str().unwrap_or_default(), cx);
-            }
-            Outcome::done()
-        });
-    }
 
     /// testingContextKeys.ts: `isContinuousModeOn` (a run for every test) and testProfileService.ts's
     /// `supportsContinuousRun` capability of all profiles.
@@ -185,11 +118,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// `stop`: the test's run and the runs of its children; every run with an empty id.
-    pub(super) fn stop_continuous_run(&mut self, test_id: &str, cx: &mut Context<Self>) {
-        self.testing.continuous.retain(|run| !covers(test_id, &run.test_id));
-        cx.notify();
-    }
 
     /// `stopProfile`: the profile leaves every run; a run it was the last profile of stops.
     pub(super) fn stop_continuous_profile(&mut self, profile: &ProfileKey, window: &mut Window, cx: &mut Context<Self>) {
@@ -238,17 +166,6 @@ impl Workbench {
         self.show_context_menu_actions(actions, &context, anchor, Vec::new(), window, cx);
     }
 
-    /// testProfileService.ts `onDidChange`: a run started for a group follows the group's new default profiles.
-    pub(super) fn continuous_profiles_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for index in 0..self.testing.continuous.len() {
-            let run = &self.testing.continuous[index];
-            let Some(group) = run.auto_group else { continue };
-            let relevant = self.testing.group_continuous_profiles(group, &run.test_id);
-            if !relevant.iter().eq(run.requests.iter().map(|(profile, _)| profile)) {
-                self.set_continuous_profiles(index, relevant, window, cx);
-            }
-        }
-    }
 
     /// The `autorunIterableDelta` of `start`: a request for each added profile, the removed ones cancelled, and
     /// the run's profiles stored as the last ones.
@@ -295,58 +212,7 @@ impl Workbench {
         })
     }
 
-    /// `lastRunProfileIds`.
-    fn last_continuous_run_profile_ids(&self) -> HashSet<i64> {
-        let storage = self.workspace_storage.lock().unwrap();
-        storage.get(LAST_RUN_KEY).and_then(|ids| serde_json::from_str(ids).ok()).unwrap_or_default()
-    }
 
-    /// testExplorerActions.ts `selectContinuousRunProfiles`: the profiles that support continuous runs, a single one
-    /// without asking, else a multi-select picker by group with the last run's profiles selected. Given a controller,
-    /// only its profiles, without the controller's label (`ContinuousRunUsingProfileTestAction`).
-    fn select_continuous_run_profiles(&mut self, controller: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Task<Vec<ProfileKey>> {
-        let mut items: Vec<(Profile, String)> = Vec::new();
-        for profile in self.testing.profiles.iter().filter(|profile| profile.supports_continuous_run && controller.is_none_or(|controller| profile.controller_id == controller)) {
-            let controller = match controller {
-                Some(_) => String::new(),
-                None => self.testing.controllers.get(&profile.controller_id).map(|controller| controller.label.clone()).unwrap_or_default(),
-            };
-            items.push((profile.clone(), controller));
-        }
-        if items.is_empty() {
-            self.notify(Notification::new(Severity::Info, crate::nls::localize_key(Some("vs/workbench/contrib/testing/browser/testExplorerActions#testing.noProfiles"), "No test continuous run-enabled profiles were found").into_owned()));
-            return Task::ready(Vec::new());
-        }
-        let key = |profile: &Profile| (profile.controller_id.clone(), profile.profile_id);
-        if let [(profile, _)] = items.as_slice() {
-            return Task::ready(vec![key(profile)]);
-        }
-        let label = |(profile, controller): &(Profile, String)| if profile.label.is_empty() { controller.clone() } else { profile.label.clone() };
-        items.sort_by(|a, b| a.0.group.cmp(&b.0.group).then_with(|| a.0.controller_id.cmp(&b.0.controller_id)).then_with(|| label(a).cmp(&label(b))));
-        let last_run = self.last_continuous_run_profile_ids();
-        let mut entries = Vec::new();
-        for (index, item) in items.iter().enumerate() {
-            if index == 0 || items[index - 1].0.group != item.0.group {
-                entries.push(Entry::Separator(group_name(item.0.group)));
-            }
-            let description = (!item.1.is_empty()).then(|| item.1.clone());
-            entries.push(Entry::Item(Item { handle: index as i64, label: label(item), description, picked: last_run.contains(&item.0.profile_id), ..Item::default() }));
-        }
-        let profiles: Vec<ProfileKey> = items.iter().map(|(profile, _)| key(profile)).collect();
-        let (sender, receiver) = futures::channel::oneshot::channel();
-        let mut input = QuickInput::new(0, Kind::QuickPick);
-        input.title = Some(crate::nls::localize_key(Some("vs/workbench/contrib/testing/browser/testExplorerActions#testing.selectContinuousProfiles"), "Select profiles to run when files change:").into_owned());
-        input.can_select_many = true;
-        input.set_items(entries);
-        input.select_picked_items();
-        let id = self.quick_inputs.add(input, Owner::Debug(Some(sender)));
-        self.show_quick_input(id, window, cx);
-        self.flush_quick_input_events(window, cx);
-        cx.spawn(async move |_, _| {
-            let handles = receiver.await.ok().flatten().unwrap_or_default();
-            handles.split(',').filter_map(|handle| handle.parse::<usize>().ok()).map(|index| profiles[index].clone()).collect()
-        })
-    }
 }
 
 /// constants.ts `testConfigurationGroupNames`.

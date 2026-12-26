@@ -48,12 +48,10 @@ pub enum InputId {
     DebugView,
     BreakpointWidget,
     DebugConsole,
-    TerminalFind,
     NotebookFind,
     NotebookReplace,
     Rename,
     ProfileName,
-    AppearanceName,
     IconSelectSearch,
     CommentsFilter,
     DebugConsoleFilter,
@@ -63,7 +61,7 @@ pub enum InputId {
     Dialog(usize),
 }
 
-const INPUTS: [InputId; 32] = [
+const INPUTS: [InputId; 30] = [
     InputId::QuickInput,
     InputId::Explorer,
     InputId::ExplorerFind,
@@ -85,12 +83,10 @@ const INPUTS: [InputId; 32] = [
     InputId::DebugView,
     InputId::BreakpointWidget,
     InputId::DebugConsole,
-    InputId::TerminalFind,
     InputId::NotebookFind,
     InputId::NotebookReplace,
     InputId::Rename,
     InputId::ProfileName,
-    InputId::AppearanceName,
     InputId::IconSelectSearch,
     InputId::CommentsFilter,
     InputId::DebugConsoleFilter,
@@ -365,7 +361,6 @@ impl Workbench {
             InputId::SettingsSearch => &self.settings_editor.search_view,
             InputId::SettingsValue => &self.settings_editor.value_view,
             InputId::ProfileName => &self.user_data_profiles.editor.name_view,
-            InputId::AppearanceName => &self.appearance_editor.name_view,
             InputId::IconSelectSearch => self.icon_select.picker.as_ref().map_or(&self.user_data_profiles.editor.name_view, |picker| &picker.search_view),
             InputId::SettingsListKey => &self.settings_editor.list.key_view,
             InputId::SettingsListValue => &self.settings_editor.list.value_view,
@@ -375,7 +370,6 @@ impl Workbench {
             InputId::TestingFilter => &self.testing_view.filter.view,
             InputId::DebugConsoleFilter => &self.debug_console.filter_view,
             InputId::DebugConsole => &self.debug_console.input_view,
-            InputId::TerminalFind => &self.terminal_view.find.view,
             InputId::NotebookFind => &self.notebook_views.find.find_view,
             InputId::NotebookReplace => &self.notebook_views.find.replace_view,
             InputId::Rename => &self.rename.view,
@@ -405,7 +399,6 @@ impl Workbench {
             InputId::SettingsSearch => &mut self.settings_editor.search_view,
             InputId::SettingsValue => &mut self.settings_editor.value_view,
             InputId::ProfileName => &mut self.user_data_profiles.editor.name_view,
-            InputId::AppearanceName => &mut self.appearance_editor.name_view,
             InputId::IconSelectSearch => match &mut self.icon_select.picker {
                 Some(picker) => &mut picker.search_view,
                 None => &mut self.user_data_profiles.editor.name_view,
@@ -418,7 +411,6 @@ impl Workbench {
             InputId::TestingFilter => &mut self.testing_view.filter.view,
             InputId::DebugConsoleFilter => &mut self.debug_console.filter_view,
             InputId::DebugConsole => &mut self.debug_console.input_view,
-            InputId::TerminalFind => &mut self.terminal_view.find.view,
             InputId::NotebookFind => &mut self.notebook_views.find.find_view,
             InputId::NotebookReplace => &mut self.notebook_views.find.replace_view,
             InputId::Rename => &mut self.rename.view,
@@ -451,7 +443,6 @@ impl Workbench {
             InputId::SettingsSearch => &self.settings_editor.search_focus,
             InputId::SettingsValue => &self.settings_editor.value_focus,
             InputId::ProfileName => self.user_data_profiles.editor.name_focus.as_ref().unwrap_or(&self.settings_editor.value_focus),
-            InputId::AppearanceName => self.appearance_editor.name_focus.as_ref().unwrap_or(&self.settings_editor.value_focus),
             InputId::IconSelectSearch => self.icon_select.search_focus.as_ref().unwrap_or(&self.settings_editor.value_focus),
             InputId::SettingsListKey => &self.settings_editor.list.key_focus,
             InputId::SettingsListValue => &self.settings_editor.list.value_focus,
@@ -461,7 +452,6 @@ impl Workbench {
             InputId::TestingFilter => &self.testing_view.filter.focus,
             InputId::DebugConsoleFilter => &self.debug_console.filter_focus,
             InputId::DebugConsole => &self.debug_console.input_focus,
-            InputId::TerminalFind => &self.terminal_view.find.focus,
             InputId::NotebookFind => &self.notebook_views.find.find_focus,
             InputId::NotebookReplace => &self.notebook_views.find.replace_focus,
             InputId::Rename => &self.rename.focus,
@@ -491,7 +481,6 @@ impl Workbench {
             InputId::SettingsSearch => Some(&self.settings_editor.search),
             InputId::SettingsValue => self.settings_editor.value.as_ref().map(|(_, input)| input),
             InputId::ProfileName => Some(&self.user_data_profiles.editor.name),
-            InputId::AppearanceName => Some(&self.appearance_editor.name),
             InputId::IconSelectSearch => self.icon_select.picker.as_ref().map(|picker| &picker.search),
             InputId::SettingsListKey => Some(&self.settings_editor.list.key),
             InputId::SettingsListValue => Some(&self.settings_editor.list.value),
@@ -501,7 +490,6 @@ impl Workbench {
             InputId::TestingFilter => Some(&self.testing_view.filter.input),
             InputId::DebugConsoleFilter => Some(&self.debug_console.filter),
             InputId::DebugConsole => Some(&self.debug_console.input),
-            InputId::TerminalFind => Some(&self.terminal_view.find.input),
             InputId::NotebookFind => Some(&self.notebook_views.find.find_input),
             InputId::NotebookReplace => Some(&self.notebook_views.find.replace_input),
             InputId::Rename => self.rename.widget.as_ref().map(|widget| &widget.input),
@@ -607,10 +595,6 @@ impl Workbench {
                 self.edit_profile_name(edit, cx);
                 Outcome::done()
             }
-            InputId::AppearanceName => {
-                self.edit_appearance_name(edit, cx);
-                Outcome::done()
-            }
             InputId::IconSelectSearch => {
                 self.edit_icon_select_search(edit, cx);
                 Outcome::done()
@@ -641,10 +625,6 @@ impl Workbench {
             }
             InputId::DebugConsole => {
                 self.edit_debug_console_input(edit, cx);
-                Outcome::done()
-            }
-            InputId::TerminalFind => {
-                self.edit_terminal_find_input(edit, cx);
                 Outcome::done()
             }
             InputId::NotebookFind | InputId::NotebookReplace => {
@@ -1041,11 +1021,7 @@ impl Workbench {
         let caret = byte_at(caret_char);
         let marked = view.marked.clone().map(|range| byte_at(utf16_to_chars(value, range.start))..byte_at(utf16_to_chars(value, range.end)));
         let placeholder = look.placeholder.filter(|_| value.is_empty());
-        let text_color = if id == InputId::AppearanceName {
-            self.appearance_editor_name_text_color().unwrap_or_else(|| self.foreground_or("input.foreground"))
-        } else {
-            self.foreground_or("input.foreground")
-        };
+        let text_color = self.foreground_or("input.foreground");
         let placeholder_color = self.color("input.placeholderForeground");
         let selection_color = self.color(if look.focused { "selection.background" } else { "editor.inactiveSelectionBackground" });
         let selection_color = if self.theme.color("selection.background").is_some() { selection_color } else { self.color("editor.selectionBackground") };
@@ -1087,7 +1063,6 @@ impl Workbench {
                 InputId::SettingsSearch => "settings-search-text".into(),
                 InputId::SettingsValue => "settings-value-text".into(),
                 InputId::ProfileName => "profile-name-text".into(),
-                InputId::AppearanceName => "appearance-name-text".into(),
                 InputId::IconSelectSearch => "icon-select-search-text".into(),
                 InputId::SettingsListKey => "settings-list-key-text".into(),
                 InputId::SettingsListValue => "settings-list-value-text".into(),
@@ -1097,7 +1072,6 @@ impl Workbench {
                 InputId::TestingFilter => "testing-filter-text".into(),
                 InputId::DebugConsoleFilter => "debug-console-filter-text".into(),
                 InputId::DebugConsole => "debug-console-input-text".into(),
-                InputId::TerminalFind => "terminal-find-text".into(),
                 InputId::NotebookFind => "notebook-find-text".into(),
                 InputId::NotebookReplace => "notebook-replace-text".into(),
                 InputId::Rename => "rename-input-text".into(),

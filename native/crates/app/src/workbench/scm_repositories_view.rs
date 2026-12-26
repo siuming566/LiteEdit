@@ -184,39 +184,6 @@ fn hidden_timestamps(artifacts: &[Artifact], supports_folders: bool) -> Vec<bool
 }
 
 impl Workbench {
-    pub(super) fn register_scm_repositories_commands(&mut self) {
-        for key in ["discoveryTime", "name", "path"] {
-            // `toggleSortKey`
-            self.commands.register(format!("workbench.scm.action.repositories.setSortKey.{key}"), move |workbench, _, _, cx| {
-                workbench.scm.sort_key = Some(key);
-                cx.notify();
-                Outcome::done()
-            });
-        }
-        for mode in ["single", "multiple"] {
-            // `toggleSelectionMode`
-            self.commands.register(format!("workbench.scm.action.repositories.setSelectionMode.{mode}"), move |workbench, _, _, cx| {
-                workbench.update_setting("scm.repositories.selectionMode", json!(mode));
-                workbench.scm_selection_mode_changed();
-                workbench.scm_explorer_changed(cx);
-                cx.notify();
-                Outcome::done()
-            });
-        }
-        self.commands.register("workbench.scm.repositories.focus", |workbench, _, window, cx| {
-            if workbench.view_hidden("scm", SCM_REPOSITORIES_VIEW) {
-                workbench.toggle_view_visibility("scm", SCM_REPOSITORIES_VIEW, cx);
-            }
-            if workbench.open_moved_view(SCM_REPOSITORIES_VIEW, cx) {
-                return Outcome::done();
-            }
-            workbench.side_bar_view = super::search_view::SideBarView::Scm;
-            workbench.set_part_hidden(super::layout::Part::SideBar, false, cx);
-            workbench.expand_pane(PaneContainer::Scm, SCM_REPOSITORIES_VIEW, cx);
-            window.focus(&workbench.scm.repositories.focus.clone(), cx);
-            Outcome::done()
-        });
-    }
 
     /// scmViewPane.ts `RepositoryVisibilityAction` per repository in `Menus.Repositories`, rebuilt as repositories come
     /// and go; `scmRepositoryVisible:<provider id>` keys come from `scm_view_context`.
@@ -736,26 +703,6 @@ impl Workbench {
         .detach();
     }
 
-    /// `updateRepository` in explorer mode on `onDidChangeArtifacts` or a new current history item ref: the expanded
-    /// repository and groups ask again, the collapsed ones when they next expand.
-    pub(super) fn refresh_scm_artifacts(&mut self, handle: u64, cx: &mut Context<Self>) {
-        if !self.scm_explorer_enabled() {
-            return;
-        }
-        let view = &mut self.scm.repositories;
-        let expanded = |id: String| view.explorer_toggled.contains(&id);
-        let groups: Vec<String> = view.artifacts.keys().filter(|(owner, group)| *owner == handle && expanded(group_id(handle, group))).map(|(_, group)| group.clone()).collect();
-        let reload_groups = view.artifact_groups.contains_key(&handle) && expanded(repository_id(handle));
-        view.artifacts.retain(|(owner, group), _| *owner != handle || groups.contains(group));
-        if !reload_groups {
-            view.artifact_groups.remove(&handle);
-            return;
-        }
-        self.load_scm_artifacts(handle, None, cx);
-        for group in groups {
-            self.load_scm_artifacts(handle, Some(group), cx);
-        }
-    }
 
     /// `refreshNode` of an expanded repository and its expanded groups in explorer mode: their children load once.
     pub(super) fn load_expanded_scm_artifacts(&mut self, handle: u64, cx: &mut Context<Self>) {

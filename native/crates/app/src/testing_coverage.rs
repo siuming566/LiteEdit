@@ -17,9 +17,6 @@ pub struct CoverageCount {
 }
 
 impl CoverageCount {
-    fn from_value(value: &Value) -> Option<Self> {
-        Some(CoverageCount { covered: value["covered"].as_u64()?, total: value["total"].as_u64()? })
-    }
 
     /// codeCoverageDisplayUtils.ts `percent`.
     pub fn percent(self) -> f64 {
@@ -134,16 +131,6 @@ pub struct SerializedFileCoverage {
 }
 
 impl SerializedFileCoverage {
-    pub fn from_value(value: &Value) -> Option<Self> {
-        Some(SerializedFileCoverage {
-            id: value["id"].as_str()?.to_owned(),
-            uri: CoverageUri::from_value(&value["uri"]),
-            test_ids: value["testIds"].as_array().map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect()),
-            statement: CoverageCount::from_value(&value["statement"])?,
-            branch: CoverageCount::from_value(&value["branch"]),
-            declaration: CoverageCount::from_value(&value["declaration"]),
-        })
-    }
 }
 
 /// The details of a file for the whole run (`None`) or one test, from `$getCoverageDetails`; `None` while loading.
@@ -172,48 +159,6 @@ impl TestCoverage {
         ids
     }
 
-    /// `append`: sets the file's node and adds the change of its counts to every folder above it.
-    pub fn append(&mut self, coverage: &SerializedFileCoverage) {
-        let previous = self.computed_for_uri(&coverage.uri).cloned();
-        let canonical = tree_path(&coverage.uri, true);
-        let path = tree_path(&coverage.uri, false);
-        let mut node = &mut self.tree;
-        for (depth, segment) in path.iter().enumerate() {
-            node = node.children.entry(segment.clone()).or_default();
-            if depth + 1 == canonical.len() {
-                match &mut node.value {
-                    Some(value) => {
-                        value.id = coverage.id.clone();
-                        value.statement = coverage.statement;
-                        value.branch = coverage.branch;
-                        value.declaration = coverage.declaration;
-                    }
-                    None => {
-                        node.value = Some(FileCoverage { kind: CoverageKind::File, id: coverage.id.clone(), uri: coverage.uri.clone(), statement: coverage.statement, branch: coverage.branch, declaration: coverage.declaration, per_test: BTreeSet::new() });
-                    }
-                }
-            } else {
-                match &mut node.value {
-                    // The folder starts with a copy of the first file's counts.
-                    None => {
-                        let id = self.next_id.to_string();
-                        self.next_id += 1;
-                        let uri = tree_path_to_uri(&canonical[..=depth]);
-                        node.value = Some(FileCoverage { kind: CoverageKind::Computed, id, uri, statement: coverage.statement, branch: coverage.branch, declaration: coverage.declaration, per_test: BTreeSet::new() });
-                    }
-                    Some(value) => {
-                        let old = previous.as_ref();
-                        add_delta(&mut value.statement, Some(coverage.statement), old.map(|old| old.statement));
-                        apply_delta(&mut value.branch, coverage.branch, old.and_then(|old| old.branch));
-                        apply_delta(&mut value.declaration, coverage.declaration, old.and_then(|old| old.declaration));
-                    }
-                }
-            }
-            if let Some(ids) = &coverage.test_ids {
-                node.value.as_mut().expect("set above").per_test.extend(ids.iter().cloned());
-            }
-        }
-    }
 
     /// `filterTreeForTest`: the paths of the files the test ran code in, without counts.
     pub fn filter_tree_for_test(&self, test_id: &str) -> CoverageNode {
@@ -247,19 +192,7 @@ impl TestCoverage {
     }
 }
 
-/// `applyDelta`: a missing count takes the file's, a present one adds the change since the file's previous report.
-fn apply_delta(target: &mut Option<CoverageCount>, new: Option<CoverageCount>, old: Option<CoverageCount>) {
-    match target {
-        None => *target = new,
-        Some(count) => add_delta(count, new, old),
-    }
-}
 
-fn add_delta(count: &mut CoverageCount, new: Option<CoverageCount>, old: Option<CoverageCount>) {
-    let (new, old) = (new.unwrap_or_default(), old.unwrap_or_default());
-    count.covered = (count.covered + new.covered).saturating_sub(old.covered);
-    count.total = (count.total + new.total).saturating_sub(old.total);
-}
 
 /// `treePathForUri`: scheme, authority and the path's segments; the non-canonical path is lower case where the
 /// file system ignores case (`extUri.ignorePathCasing`, the macOS `file` scheme).

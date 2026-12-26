@@ -61,18 +61,6 @@ fn handle_key(extension_id: &str, id: &str) -> String {
 }
 
 impl Workbench {
-    /// mainThreadDebugService.ts's visualizer methods.
-    pub(super) fn handle_visualizer_request(&mut self, method: &str, args: &[Value]) {
-        let text = |index: usize| args.get(index).and_then(Value::as_str).unwrap_or_default();
-        let visualizers = &mut self.debug.visualizers;
-        match method {
-            "$registerDebugVisualizer" => _ = visualizers.handles.insert(handle_key(text(0), text(1))),
-            "$unregisterDebugVisualizer" => _ = visualizers.handles.remove(&handle_key(text(0), text(1))),
-            "$registerDebugVisualizerTree" => _ = visualizers.trees.insert(text(0).to_owned(), args.get(1) == Some(&Value::Bool(true))),
-            "$unregisterDebugVisualizerTree" => _ = visualizers.trees.remove(text(0)),
-            _ => {}
-        }
-    }
 
     /// baseDebugView.ts `AbstractExpressionDataSource.getChildren` and variablesView.ts `renderActionBar` on new
     /// children: each variable shows as its preferred tree, and asks the visualizers whose `when` holds.

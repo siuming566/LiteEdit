@@ -727,12 +727,6 @@ pub fn label(uri: &Value) -> String {
     path.rsplit('/').next().unwrap_or(path).to_owned()
 }
 
-/// `URI.from({ scheme: untitled, path: Untitled-N<ending>, query: viewType })` for `createUntitledUri`.
-pub fn untitled_uri(counter: usize, ending: &str, view_type: &str) -> Value {
-    let mut uri = uri_value("untitled", std::path::Path::new(&format!("Untitled-{counter}{ending}")));
-    uri["query"] = json!(view_type);
-    uri
-}
 
 /// notebookCellOutputTextModel.ts `optimizeOutputItems`: an output of stream items only keeps one item per mime,
 /// their bytes in order through `compressOutputItemStreams`.

@@ -68,11 +68,6 @@ pub struct Group {
     pub revision: u64,
 }
 
-/// A `Group::revision` no other group or state of one has had.
-fn next_revision() -> u64 {
-    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
-}
 
 /// `SCMRawResource`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -143,9 +138,6 @@ impl Provider {
         self.count.unwrap_or_else(|| self.groups.iter().map(|group| group.resources.len() as u64).sum())
     }
 
-    fn group_mut(&mut self, handle: u64) -> Option<&mut Group> {
-        self.groups.iter_mut().find(|group| group.handle == handle)
-    }
 }
 
 /// The source controls of the window, in registration order (`ISCMService.repositories`).
@@ -172,148 +164,10 @@ impl Scm {
         self.providers.iter_mut().find(|provider| provider.handle == handle)
     }
 
-    /// Applies one `MainThreadSCMShape` call.
-    pub fn apply(&mut self, method: &str, args: &[Value]) -> ScmChange {
-        let handle = args.first().and_then(Value::as_u64).unwrap_or_default();
-        let text = |index: usize| args.get(index).and_then(Value::as_str).unwrap_or_default().to_string();
-        if method == "$registerSourceControl" {
-            // `$registerSourceControl(handle, parentHandle, id, label, rootUri, iconPath, inputBoxDocumentUri)`.
-            let icon = args.get(5).and_then(|icon| icon["id"].as_str()).map(str::to_string);
-            let parent = args.get(1).and_then(Value::as_u64);
-            self.providers.push(Provider { handle, id: text(2), label: text(3), parent, icon, root_uri: args.get(4).cloned().unwrap_or(Value::Null), ..Default::default() });
-            return ScmChange::Registered(handle);
-        }
-        if method == "$unregisterSourceControl" {
-            self.providers.retain(|provider| provider.handle != handle);
-            return ScmChange::Changed;
-        }
-        let Some(provider) = self.provider_mut(handle) else { return ScmChange::None };
-        // The arms below index args[1]/args[2]; a short call from an extension must not panic, so pad to the arity
-        // they assume, which leaves a missing argument as null the way upstream reads undefined (#816).
-        let mut padded;
-        let args: &[Value] = if args.len() >= 3 {
-            args
-        } else {
-            padded = args.to_vec();
-            padded.resize(3, Value::Null);
-            &padded
-        };
-        match method {
-            "$updateSourceControl" => update_features(provider, &args[1]),
-            "$registerGroups" => {
-                for group in args[1].as_array().into_iter().flatten() {
-                    provider.groups.push(Group {
-                        handle: group[0].as_u64().unwrap_or_default(),
-                        id: group[1].as_str().unwrap_or_default().to_string(),
-                        label: group[2].as_str().unwrap_or_default().to_string(),
-                        hide_when_empty: group[3]["hideWhenEmpty"] == true,
-                        context_value: group[3]["contextValue"].as_str().map(str::to_string),
-                        resources: Vec::new(),
-                        revision: next_revision(),
-                    });
-                }
-                splice_resource_states(provider, &args[2]);
-            }
-            "$updateGroup" => {
-                if let Some(group) = provider.group_mut(args[1].as_u64().unwrap_or_default()) {
-                    let features = &args[2];
-                    if let Some(hide) = features.get("hideWhenEmpty") {
-                        group.hide_when_empty = *hide == true;
-                    }
-                    if let Some(context) = features.get("contextValue") {
-                        group.context_value = context.as_str().map(str::to_string);
-                    }
-                }
-            }
-            "$updateGroupLabel" => {
-                if let Some(group) = provider.group_mut(args[1].as_u64().unwrap_or_default()) {
-                    group.label = text(2);
-                }
-            }
-            "$unregisterGroup" => {
-                let group = args[1].as_u64().unwrap_or_default();
-                provider.groups.retain(|existing| existing.handle != group);
-            }
-            "$spliceResourceStates" => splice_resource_states(provider, &args[1]),
-            "$setInputBoxValue" => provider.input.value = text(1),
-            "$setInputBoxPlaceholder" => provider.input.placeholder = text(1),
-            "$setInputBoxEnablement" => provider.input.enabled = args[1] == true,
-            "$setInputBoxVisibility" => provider.input.visible = args[1] == true,
-            "$showValidationMessage" => {
-                let message = match &args[1] {
-                    Value::String(message) => message.clone(),
-                    markdown => markdown["value"].as_str().unwrap_or_default().to_string(),
-                };
-                provider.input.validation = Some((message, args[2].as_u64().unwrap_or_default()));
-            }
-            "$setValidationProviderIsEnabled" => provider.input.validation_provider = args[1] == true,
-            "$onDidChangeHistoryProviderCurrentHistoryItemRefs" => {
-                let some = |index: usize| args.get(index).cloned().filter(|value| !value.is_null());
-                provider.history_item_ref = some(1);
-                provider.history_item_remote_ref = some(2);
-                provider.history_item_base_ref = some(3);
-            }
-            _ => return ScmChange::None,
-        }
-        ScmChange::Changed
-    }
 }
 
-/// `MainThreadSCMProvider.$updateSourceControl`: each feature the call carries replaces the old one.
-fn update_features(provider: &mut Provider, features: &Value) {
-    let Some(features) = features.as_object() else { return };
-    for (key, value) in features {
-        match key.as_str() {
-            "count" => provider.count = value.as_u64(),
-            "commitTemplate" => provider.commit_template = value.as_str().map(str::to_string),
-            "acceptInputCommand" => provider.accept_input_command = Some(value.clone()).filter(|value| !value.is_null()),
-            "actionButton" => provider.action_button = Some(value.clone()).filter(|value| !value.is_null()),
-            "statusBarCommands" => provider.status_bar_commands = value.as_array().cloned().unwrap_or_default(),
-            "contextValue" => provider.context_value = value.as_str().map(str::to_string),
-            "hasQuickDiffProvider" => provider.has_quick_diff_provider = *value == true,
-            "hasSecondaryQuickDiffProvider" => provider.has_secondary_quick_diff_provider = *value == true,
-            "quickDiffLabel" => provider.quick_diff_label = value.as_str().map(str::to_string),
-            "secondaryQuickDiffLabel" => provider.secondary_quick_diff_label = value.as_str().map(str::to_string),
-            "hasHistoryProvider" => provider.has_history_provider = *value == true,
-            "hasArtifactProvider" => provider.has_artifact_provider = *value == true,
-            _ => {}
-        }
-    }
-}
 
-/// `$spliceGroupResourceStates`: each group's splices applied last first, so earlier indices stay valid.
-fn splice_resource_states(provider: &mut Provider, splices: &Value) {
-    for group_splices in splices.as_array().into_iter().flatten() {
-        let Some(group) = provider.group_mut(group_splices[0].as_u64().unwrap_or_default()) else { continue };
-        let mut splices: Vec<&Value> = group_splices[1].as_array().into_iter().flatten().collect();
-        splices.reverse();
-        for splice in splices {
-            let start = (splice[0].as_u64().unwrap_or_default() as usize).min(group.resources.len());
-            let delete = (splice[1].as_u64().unwrap_or_default() as usize).min(group.resources.len() - start);
-            let resources = splice[2].as_array().into_iter().flatten().map(resource);
-            group.resources.splice(start..start + delete, resources);
-        }
-        group.revision = next_revision();
-    }
-}
 
-fn resource(raw: &Value) -> Resource {
-    let some = |value: &Value| Some(value.clone()).filter(|value| !value.is_null());
-    let light = raw[2][0].clone();
-    let dark = if raw[2][1].is_null() { light.clone() } else { raw[2][1].clone() };
-    Resource {
-        handle: raw[0].as_u64().unwrap_or_default(),
-        uri: raw[1].clone(),
-        icons: [light, dark],
-        tooltip: raw[3].as_str().unwrap_or_default().to_string(),
-        strike_through: raw[4] == true,
-        faded: raw[5] == true,
-        context_value: raw[6].as_str().filter(|value| !value.is_empty()).map(str::to_string),
-        command: some(&raw[7]),
-        multi_diff_original: some(&raw[8]),
-        multi_diff_modified: some(&raw[9]),
-    }
-}
 
 #[cfg(test)]
 mod tests {

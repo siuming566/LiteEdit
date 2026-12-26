@@ -656,12 +656,11 @@ impl Workbench {
     pub(super) fn modal_blocks_command(&self, resolution: &Resolution, window: &Window) -> bool {
         let Resolution::KbFound { command, .. } = resolution else { return false };
         let use_modal = self.setting("workbench.editor.useModal");
-        let always_modal = self.modal_shows(super::modal_editor_group::APPEARANCE_EDITOR_PATH);
         self.modal_group_focused(window)
             && command.starts_with("workbench.")
             && !MODAL_ALLOWED_COMMANDS.contains(&command.as_str())
             && use_modal != json!("all")
-            && (always_modal || use_modal != json!("off"))
+            && use_modal != json!("off")
     }
 
     pub(super) fn keybindings_editor_focused(&self, window: &Window) -> bool {
@@ -944,7 +943,6 @@ impl Workbench {
             Some(super::modal_editor_group::SETTINGS_EDITOR_PATH) => (self.settings_editor.modal_focus.clone(), self.settings_editor_pane(width, height, window, cx)),
             Some(super::modal_editor_group::PROFILES_EDITOR_PATH) => self.profiles_editor_part(width, height, window, cx),
             Some(super::modal_editor_group::WORKSPACE_TRUST_EDITOR_PATH) => self.workspace_trust_editor_part(window, cx),
-            Some(super::modal_editor_group::APPEARANCE_EDITOR_PATH) => self.appearance_editor_part(window, cx),
             _ => (self.keybindings_editor.modal_focus.clone(), self.keybindings_editor_pane(width, height, window, cx).into_any_element()),
         };
         let measure = canvas(

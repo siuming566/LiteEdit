@@ -49,29 +49,6 @@ pub struct Playground {
 }
 
 impl Workbench {
-    pub(super) fn register_playground_commands(&mut self) {
-        self.commands.register("workbench.action.showInteractivePlayground", |workbench, _, window, cx| {
-            workbench.open_playground(window, cx);
-            Outcome::done()
-        });
-        // walkThroughActions.ts: 3 times `editor.fontSize` per arrow, a page per page key.
-        let commands: [(&str, fn(&Workbench) -> f32); 4] = [
-            ("workbench.action.interactivePlayground.arrowUp", |workbench| -workbench.playground_arrow_scroll_height()),
-            ("workbench.action.interactivePlayground.arrowDown", |workbench| workbench.playground_arrow_scroll_height()),
-            ("workbench.action.interactivePlayground.pageUp", |workbench| -f32::from(workbench.playground.scroll.bounds().size.height)),
-            ("workbench.action.interactivePlayground.pageDown", |workbench| f32::from(workbench.playground.scroll.bounds().size.height)),
-        ];
-        for (id, delta) in commands {
-            self.commands.register(id, move |workbench, _, _, cx| {
-                if workbench.playground_active() {
-                    let top = workbench.playground_scroll_top() + delta(workbench);
-                    workbench.set_playground_scroll_top(top);
-                    cx.notify();
-                }
-                Outcome::done()
-            });
-        }
-    }
 
     /// The resource of `WalkThroughInput`: the module's file as a browser URI with the walkThrough scheme and the
     /// module id as its query; `authority` first, as `uri_parts` keys it.
@@ -99,22 +76,6 @@ impl Workbench {
         self.playground.focus.as_ref().is_some_and(|focus| focus.is_focused(window))
     }
 
-    /// editorWalkThrough.ts `EditorWalkThroughAction`: opens the playground pinned, or activates it; the page takes
-    /// the focus. A new one creates its snippet models and gets its last scroll position back.
-    fn open_playground(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let path = self.playground_path();
-        self.leave_locked_group(WALKTHROUGH_SCHEME, &path);
-        match self.editors.editors.iter().position(|editor| editor.document().is(WALKTHROUGH_SCHEME, &path)) {
-            Some(index) => self.editors.activate(index),
-            None => {
-                self.playground.expanded_content.take();
-                let document = self.new_playground_document();
-                self.editors.open(document, false);
-            }
-        }
-        self.editors_changed(cx);
-        self.focus_playground_page(window, cx);
-    }
 
     /// A new `WalkThroughInput` (also `EditorWalkThroughInputSerializer.deserialize`): its snippet models, and the
     /// scroll position its editor memento kept.
@@ -202,11 +163,6 @@ impl Workbench {
         self.playground.scroll.set_offset(point(px(0.), px(-top)));
     }
 
-    /// walkThroughPart.ts `getArrowScrollHeight`.
-    fn playground_arrow_scroll_height(&self) -> f32 {
-        let font_size = self.setting(FONT_SIZE.key).as_f64().filter(|size| *size >= 1.).unwrap_or(12.) as f32;
-        3. * font_size
-    }
 
     /// The page's markdown after `expandMacros` and the platform's spans (`.mac-only` and the others,
     /// `multiCursorModifier`), as the reference draws it on macOS.

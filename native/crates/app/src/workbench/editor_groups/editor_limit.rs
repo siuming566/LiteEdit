@@ -4,7 +4,6 @@
 use std::cmp::Reverse;
 
 use super::Workbench;
-use super::super::terminal_editor::TERMINAL_EDITOR_SCHEME;
 use crate::editor::OpenEditor;
 
 impl Workbench {
@@ -43,8 +42,7 @@ impl Workbench {
                     }
                     continue;
                 }
-                // shortcut: keep terminals until terminalEditorInput.ts `showConfirm` can ask before killing a process.
-                if !tab.sticky && Some(tab.model_id) != exclude && tab.document().scheme != TERMINAL_EDITOR_SCHEME {
+                if !tab.sticky && Some(tab.model_id) != exclude {
                     closable.push((tab.last_active, group, index));
                 }
             }

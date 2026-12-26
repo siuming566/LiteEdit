@@ -31,8 +31,6 @@ use crate::notifications::Severity;
 
 /// `VIEWLET_ID`.
 pub const VIEWLET_ID: &str = "workbench.view.extensions";
-/// extensionsWorkbenchService.ts `UpdatesCheckInterval`: 12 hours.
-const UPDATES_CHECK_INTERVAL: Duration = Duration::from_secs(12 * 60 * 60);
 /// Static registries fetch a whole signed index. Keep automatic queries out of startup.
 pub(super) const REGISTRY_DELAY: Duration = Duration::from_secs(120);
 
@@ -422,18 +420,6 @@ fn identifier(extension: &ScannedExtension) -> Identifier {
 }
 
 impl Workbench {
-    /// Startup: the built-ins and the user folder the window scanned, then the first update check.
-    pub fn set_installed_extensions(&mut self, builtins: Vec<ScannedExtension>, user: UserExtensions, development: Vec<String>, cx: &mut Context<Self>) {
-        let viewlet = &mut self.extensions_viewlet;
-        viewlet.builtins = builtins;
-        viewlet.user = Some(user);
-        viewlet.development = development;
-        viewlet.bisect = BisectState::read(&self.application_storage.lock().unwrap());
-        self.rescan_installed_extensions();
-        self.show_extension_bisect_prompt();
-        self.eventually_check_for_updates(UpdateScope::Immediate, cx);
-        self.schedule_workspace_recommendations_prompt(cx);
-    }
 
     /// Answers whether the user extensions were read; without them only the built-ins are installed.
     pub(super) fn rescan_installed_extensions(&mut self) -> bool {
@@ -451,34 +437,6 @@ impl Workbench {
         scanned
     }
 
-    /// extensionsWorkbenchService.ts `toggleApplyExtensionToAllProfiles`: the extension and its pack members, except
-    /// language packs and built-ins, change scope with it.
-    fn toggle_apply_extension_to_all_profiles(&mut self, id: &str) -> anyhow::Result<()> {
-        let local = self.local_extensions();
-        let Some(extension) = local.iter().find(|extension| extension.identifier().id.eq_ignore_ascii_case(id)) else { return Ok(()) };
-        let mut ids = vec![extension.identifier().id];
-        let mut index = 0;
-        // `getAllPackedExtensions`: the pack members, theirs, and so on.
-        while index < ids.len() {
-            let packed = local.iter().find(|extension| extension.identifier().id.eq_ignore_ascii_case(&ids[index])).and_then(|extension| extension.local.as_ref());
-            for member in packed.map(|scanned| crate::cli_process::string_list(&scanned.description["extensionPack"])).unwrap_or_default() {
-                if !ids.iter().any(|id| id.eq_ignore_ascii_case(&member)) {
-                    ids.push(member);
-                }
-            }
-            index += 1;
-        }
-        let user = self.extensions_viewlet.user.as_ref().context("The user extensions are not read.")?;
-        for id in &ids {
-            let Some(extension) = local.iter().find(|extension| extension.identifier().id.eq_ignore_ascii_case(id)) else { continue };
-            if extension.local.is_none() || extension.is_language_pack() || extension.is_builtin() {
-                continue;
-            }
-            user.toggle_application_scope(id)?;
-        }
-        self.rescan_installed_extensions();
-        Ok(())
-    }
 
     /// The `Extension`s of the installed list (`extensionsWorkbenchService.local`) with their enablement and runtime state.
     pub fn local_extensions(&self) -> Vec<Extension> {
@@ -569,288 +527,6 @@ impl Workbench {
         from_panes.chain(from_editor).find(|gallery| gallery.id.eq_ignore_ascii_case(id)).map(|gallery| self.gallery_extension(gallery, &local))
     }
 
-    pub(super) fn register_extensions_view_commands(&mut self) {
-        self.commands.register(VIEWLET_ID, |workbench, _, window, cx| {
-            workbench.open_extensions_viewlet(window, cx);
-            Outcome::done()
-        });
-        self.commands.register("workbench.extensions.action.focusExtensionsView", |workbench, _, window, cx| {
-            workbench.open_extensions_viewlet(window, cx);
-            Outcome::done()
-        });
-        self.commands.register("workbench.extensions.search", |workbench, args, window, cx| {
-            let query = args.first().and_then(Value::as_str).unwrap_or_default().to_owned();
-            workbench.search_extensions(&query, window, cx);
-            Outcome::done()
-        });
-        let searches = [
-            ("workbench.extensions.action.installExtensions", ""),
-            ("workbench.extensions.action.showRecommendedExtensions", "@recommended "),
-            ("workbench.extensions.action.showRecommendedKeymapExtensions", "@recommended:keymaps "),
-            ("workbench.extensions.action.showLanguageExtensions", "@recommended:languages "),
-            ("workbench.extensions.action.showPopularExtensions", "@popular "),
-            ("workbench.extensions.action.recentlyPublishedExtensions", "@recentlyPublished "),
-            ("workbench.extensions.action.installedExtensions", "@installed "),
-            ("workbench.extensions.action.listBuiltInExtensions", "@builtin "),
-            ("workbench.extensions.action.extensionUpdates", "@updates"),
-            ("workbench.extensions.action.listWorkspaceUnsupportedExtensions", "@workspaceUnsupported"),
-            ("workbench.extensions.action.showEnabledExtensions", "@enabled "),
-            ("workbench.extensions.action.showDisabledExtensions", "@disabled "),
-        ];
-        for (id, query) in searches {
-            self.commands.register(id, move |workbench, _, window, cx| {
-                workbench.search_extensions(query, window, cx);
-                Outcome::done()
-            });
-        }
-        self.commands.register("extensions.filter.featured", |workbench, _, window, cx| {
-            workbench.search_extensions("@featured ", window, cx);
-            Outcome::done()
-        });
-        for category in model::CATEGORIES {
-            self.commands.register(format!("extensions.actions.searchByCategory.{category}"), move |workbench, _, window, cx| {
-                workbench.search_extensions(&format!("@category:\"{}\"", category.to_lowercase()), window, cx);
-                Outcome::done()
-            });
-        }
-        for (sort, _) in super::extensions_list_view::SORTS {
-            // The Sort By actions keep the query and replace its `@sort:`.
-            self.commands.register(format!("extensions.sort.{sort}"), move |workbench, _, window, cx| {
-                let query = Query { sort_by: sort.into(), ..Query::parse(&workbench.extensions_viewlet.search.value) };
-                workbench.search_extensions(&query.to_string(), window, cx);
-                Outcome::done()
-            });
-        }
-        self.commands.register("workbench.extensions.action.clearExtensionsSearchResults", |workbench, _, window, cx| {
-            workbench.search_extensions("", window, cx);
-            Outcome::done()
-        });
-        self.commands.register("workbench.extensions.action.refreshExtension", |workbench, _, _, cx| {
-            workbench.rescan_installed_extensions();
-            workbench.refresh_extension_changelogs();
-            workbench.check_for_updates(cx);
-            workbench.show_extensions_views(true, cx);
-            Outcome::done()
-        });
-        self.commands.register("workbench.extensions.action.checkForUpdates", |workbench, _, _, cx| {
-            workbench.check_for_updates_and_notify(cx);
-            Outcome::done()
-        });
-        self.commands.register("workbench.extensions.action.updateAllExtensions", |workbench, _, _, cx| {
-            let outdated: Vec<Extension> = workbench.outdated_extensions().into_iter().filter(|extension| extension.enablement.is_enabled()).collect();
-            for extension in outdated {
-                drop(workbench.update_extension(&extension, cx));
-            }
-            Outcome::done()
-        });
-        self.commands.register("workbench.extensions.action.enableAutoUpdate", |workbench, _, _, cx| workbench.write_user_setting_value("extensions.autoUpdate", json!(true), cx));
-        self.commands.register("workbench.extensions.action.disableAutoUpdate", |workbench, _, _, cx| workbench.write_user_setting_value("extensions.autoUpdate", json!(false), cx));
-        let all = [
-            ("workbench.extensions.action.enableAll", EnablementState::EnabledGlobally),
-            ("workbench.extensions.action.enableAllWorkspace", EnablementState::EnabledWorkspace),
-            ("workbench.extensions.action.disableAll", EnablementState::DisabledGlobally),
-            ("workbench.extensions.action.disableAllWorkspace", EnablementState::DisabledWorkspace),
-        ];
-        for (id, state) in all {
-            self.commands.register(id, move |workbench, _, _, cx| workbench.set_all_enablement(state, cx));
-        }
-        let single = [
-            ("extensions.enableGlobally", EnablementState::EnabledGlobally),
-            ("extensions.enableForWorkspace", EnablementState::EnabledWorkspace),
-            ("extensions.disableGlobally", EnablementState::DisabledGlobally),
-            ("extensions.disableForWorkspace", EnablementState::DisabledWorkspace),
-        ];
-        for (id, state) in single {
-            self.commands.register(id, move |workbench, args, _, cx| {
-                let Some(id) = args.first().and_then(Value::as_str) else { return Outcome::error(localize_key(Some("vs/workbench/contrib/extensions/browser/extensionsActions#id required"), "Extension id required.")) };
-                workbench.set_extension_enablement(&[id.to_owned()], state, cx)
-            });
-        }
-        self.commands.register("extensions.uninstall", |workbench, args, window, cx| {
-            let id = args.first().and_then(Value::as_str).unwrap_or_default().to_owned();
-            workbench.execute_command("workbench.extensions.uninstallExtension", vec![json!(id)], window, cx)
-        });
-        for (command, pre_release) in [("extensions.install", None), ("extensions.installPreRelease", Some(true))] {
-            self.commands.register(command, move |workbench, args, _, cx| {
-                let id = args.first().and_then(Value::as_str).unwrap_or_default().to_owned();
-                if id.is_empty() {
-                    return Outcome::error(localize_key(Some("vs/workbench/contrib/extensions/browser/extensionsActions#id required"), "Extension id required."));
-                }
-                let pre_release = pre_release.unwrap_or(args.get(1) == Some(&Value::Bool(true)));
-                let menu_store = workbench.extensions_viewlet.menu_store.take().filter(|(menu_id, _)| menu_id.eq_ignore_ascii_case(&id)).map(|(_, store)| store);
-                let store = args.get(2).and_then(Value::as_str).map(str::to_owned).or(menu_store).or_else(|| workbench.find_extension(&id)?.store().map(str::to_owned));
-                workbench.install_from_gallery(id, None, pre_release, store, cx)
-            });
-        }
-        self.commands.register("extensions.update", |workbench, args, _, cx| {
-            let id = args.first().and_then(Value::as_str).unwrap_or_default();
-            match workbench.find_extension(id) {
-                Some(extension) => workbench.update_extension(&extension, cx),
-                None => Outcome::error(crate::nls::localize_args("vs/platform/extensionManagement/common/extensionManagementCLI#notInstalled", "Extension '{0}' is not installed.", &[id])),
-            }
-        });
-        self.commands.register("extension.open", |workbench, args, window, cx| {
-            let Some(id) = args.first().and_then(Value::as_str) else { return Outcome::error(localize_key(Some("vs/workbench/contrib/extensions/browser/extensionsActions#id required"), "Extension id required.")) };
-            match workbench.find_extension(id) {
-                Some(extension) => {
-                    workbench.open_extension_editor(extension, false, window, cx);
-                    Outcome::done()
-                }
-                None => {
-                    let id = id.to_owned();
-                    workbench.open_gallery_extension_editor(id, window, cx);
-                    Outcome::done()
-                }
-            }
-        });
-        // extensions.contribution.ts `MANAGE_EXTENSION_COMMAND_ID`: an installed extension only.
-        self.commands.register("_extensions.manage", |workbench, args, window, cx| {
-            let id = args.first().and_then(Value::as_str).unwrap_or_default();
-            match workbench.find_extension(id) {
-                Some(extension) => {
-                    workbench.open_extension_editor(extension, false, window, cx);
-                    Outcome::done()
-                }
-                None => Outcome::error(crate::nls::localize_args("vs/workbench/contrib/extensions/browser/extensions.contribution#notFound", "Extension '{0}' not found.", &[id])),
-            }
-        });
-        self.commands.register("workbench.extensions.action.install.anotherVersion", |workbench, args, window, cx| {
-            if let Some(extension) = args.first().and_then(Value::as_str).and_then(|id| workbench.find_extension(id)) {
-                workbench.install_another_version(&extension, window, cx);
-            }
-            Outcome::done()
-        });
-        self.commands.register("workbench.extensions.action.installUnsigned", |workbench, args, window, cx| {
-            if let Some(extension) = args.first().and_then(Value::as_str).and_then(|id| workbench.find_extension(id)) {
-                workbench.install_unsigned(&extension, window, cx);
-            }
-            Outcome::done()
-        });
-        let downloads = [
-            ("workbench.extensions.action.download", VersionKind::Release),
-            ("workbench.extensions.action.downloadPreRelease", VersionKind::Prerelease),
-            ("workbench.extensions.action.downloadSpecificVersion", VersionKind::Any),
-        ];
-        for (command, version_kind) in downloads {
-            self.commands.register(command, move |workbench, args, window, cx| {
-                let Some(id) = args.first().and_then(Value::as_str) else { return Outcome::error(localize_key(Some("vs/workbench/contrib/extensions/browser/extensionsActions#id required"), "Extension id required.")) };
-                let menu_store = workbench.extensions_viewlet.menu_store.take().filter(|(menu_id, _)| menu_id.eq_ignore_ascii_case(id)).map(|(_, store)| store);
-                let store = args.get(2).and_then(Value::as_str).map(str::to_owned).or(menu_store).or_else(|| workbench.find_extension(id)?.store().map(str::to_owned));
-                workbench.download_vsix(id.to_owned(), store, version_kind, window, cx);
-                Outcome::done()
-            });
-        }
-        // `TogglePreReleaseExtensionAction.run`: opens the extension and installs it with the other kind.
-        for (command, pre_release) in [("workbench.extensions.action.switchToPreRlease", true), ("workbench.extensions.action.switchToRelease", false)] {
-            self.commands.register(command, move |workbench, args, window, cx| {
-                let Some(extension) = args.first().and_then(Value::as_str).and_then(|id| workbench.find_extension(id)) else { return Outcome::done() };
-                let id = extension.identifier().id;
-                let store = extension.store().map(str::to_owned);
-                workbench.open_extension_editor(extension, true, window, cx);
-                workbench.install_from_gallery(id, None, pre_release, store, cx)
-            });
-        }
-        for (command, ignore) in [("workbench.extensions.action.ignoreRecommendation", true), ("workbench.extensions.action.undoIgnoredRecommendation", false)] {
-            self.commands.register(command, move |workbench, args, _, cx| {
-                let id = args.first().and_then(Value::as_str).unwrap_or_default();
-                workbench.toggle_global_ignored_recommendation(id, ignore, cx);
-                Outcome::done()
-            });
-        }
-        for command in ["workbench.extensions.action.addExtensionToWorkspaceRecommendations", "workbench.extensions.action.removeExtensionFromWorkspaceRecommendations"] {
-            self.commands.register(command, |workbench, args, window, cx| {
-                let id = args.first().and_then(Value::as_str).unwrap_or_default();
-                workbench.toggle_workspace_recommendation(id, window, cx);
-                Outcome::done()
-            });
-        }
-        self.commands.register("workbench.extensions.action.copyExtension", |workbench, args, _, cx| {
-            let Some(extension) = args.first().and_then(Value::as_str).and_then(|id| workbench.find_extension(id)) else { return Outcome::done() };
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text(&workbench.stores, &extension)));
-            Outcome::done()
-        });
-        self.commands.register("workbench.extensions.action.copyExtensionId", |_, args, _, cx| {
-            if let Some(id) = args.first().and_then(Value::as_str) {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(id.to_owned()));
-            }
-            Outcome::done()
-        });
-        self.commands.register("workbench.extensions.action.copyLink", |workbench, args, _, cx| {
-            let extension = args.first().and_then(Value::as_str).and_then(|id| workbench.find_extension(id));
-            if let Some(link) = extension.as_ref().and_then(gallery_link) {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.to_owned()));
-            }
-            Outcome::done()
-        });
-        self.commands.register("workbench.extensions.action.configure", |workbench, args, window, cx| {
-            let id = args.first().and_then(Value::as_str).unwrap_or_default();
-            workbench.execute_command("workbench.action.openSettings", vec![json!(format!("@ext:{id}"))], window, cx)
-        });
-        self.commands.register("workbench.extensions.action.configureKeybindings", |workbench, args, window, cx| {
-            let id = args.first().and_then(Value::as_str).unwrap_or_default();
-            workbench.execute_command("workbench.action.openGlobalKeybindings", vec![json!(format!("@ext:{id}"))], window, cx)
-        });
-        self.commands.register("workbench.extensions.action.toggleApplyToAllProfiles", |workbench, args, _, _| {
-            let id = args.first().and_then(Value::as_str).unwrap_or_default();
-            match workbench.toggle_apply_extension_to_all_profiles(id) {
-                Ok(()) => Outcome::done(),
-                Err(error) => Outcome::error(format!("{error:#}")),
-            }
-        });
-        let theme_actions = [
-            ("workbench.extensions.action.setColorTheme", ThemeType::Color),
-            ("workbench.extensions.action.setFileIconTheme", ThemeType::FileIcon),
-            ("workbench.extensions.action.setProductIconTheme", ThemeType::ProductIcon),
-        ];
-        for (command, theme_type) in theme_actions {
-            self.commands.register(command, move |workbench, args, window, cx| {
-                let id = args.first().and_then(Value::as_str).unwrap_or_default();
-                // `computeEnablement`: an installed and enabled extension; the picker answers nothing without its themes.
-                let local = workbench.local_extensions().into_iter().find(|extension| extension.identifier().id.eq_ignore_ascii_case(id));
-                if let Some(extension) = local.filter(|extension| extension.state == ExtensionState::Installed && extension.enablement.is_enabled()) {
-                    workbench.show_extension_theme_picker(theme_type, &extension.identifier().id, window, cx);
-                }
-                Outcome::done()
-            });
-        }
-        self.commands.register("workbench.extensions.action.toggleAutoUpdateForExtension", |workbench, args, _, cx| {
-            let id = args.first().and_then(Value::as_str).unwrap_or_default();
-            if let Some(extension) = workbench.find_extension(id) {
-                workbench.toggle_auto_update_for(&extension, cx);
-            }
-            Outcome::done()
-        });
-        self.commands.register("workbench.extensions.action.toggleAutoUpdatesForPublisher", |workbench, args, _, cx| {
-            let id = args.first().and_then(Value::as_str).unwrap_or_default();
-            if let Some(extension) = workbench.local_extensions().into_iter().find(|extension| extension.identifier().id.eq_ignore_ascii_case(id)) {
-                workbench.toggle_auto_update_for_publisher(extension.publisher(), cx);
-            }
-            Outcome::done()
-        });
-        // The list commands act on the focused list: the extensions list here, else whoever registered before.
-        let moves: [(&str, isize); 6] = [("list.focusDown", 1), ("list.focusUp", -1), ("list.focusPageDown", 10), ("list.focusPageUp", -10), ("list.focusFirst", isize::MIN), ("list.focusLast", isize::MAX)];
-        for (id, delta) in moves {
-            let previous = self.commands.get(id);
-            self.commands.register(id, move |workbench, args, window, cx| {
-                if workbench.extensions_viewlet.list_focus.is_focused(window) {
-                    workbench.move_extensions_focus(delta, window, cx);
-                    return Outcome::done();
-                }
-                previous.as_ref().map_or_else(Outcome::done, |previous| previous(workbench, args, window, cx))
-            });
-        }
-        // Enter opens the focused extension pinned.
-        let previous = self.commands.get("list.select");
-        self.commands.register("list.select", move |workbench, args, window, cx| {
-            if workbench.extensions_viewlet.list_focus.is_focused(window) {
-                if let Some(extension) = workbench.extensions_viewlet.focused.and_then(|(pane, row)| workbench.extensions_viewlet.panes.get(pane)?.extensions.get(row).cloned()) {
-                    workbench.open_extension_editor(extension, false, window, cx);
-                }
-                return Outcome::done();
-            }
-            previous.as_ref().map_or_else(Outcome::done, |previous| previous(workbench, args, window, cx))
-        });
-    }
 
     /// The view's context keys: `activeViewlet` and `sideBarFocus` in the side bar, `extensionsSearchValue`, the list's `listFocus`, the box's `inputFocus`.
     pub(super) fn extensions_context(&self, in_side_bar: bool, window: &Window, context: &mut crate::contextkey::KeyContext) {
@@ -1203,28 +879,6 @@ impl Workbench {
         recommendations::allowed_recommendations(&recommendations::workspace_recommendations(&configs), &ignored)
     }
 
-    /// extensionIgnoredRecommendationsService.ts `toggleGlobalIgnoredRecommendation`, then the recommendation views
-    /// load again (`onDidChangeRecommendations`).
-    fn toggle_global_ignored_recommendation(&mut self, id: &str, ignore: bool, cx: &mut Context<Self>) {
-        let id = id.to_lowercase();
-        let mut storage = self.profile_storage.lock().unwrap();
-        let mut ignored = recommendations::parse_ignored(storage.get(recommendations::IGNORED_RECOMMENDATIONS_KEY));
-        if ignored.contains(&id) == ignore {
-            return;
-        }
-        match ignore {
-            true => ignored.push(id),
-            false => ignored.retain(|ignored| *ignored != id),
-        }
-        storage.set(recommendations::IGNORED_RECOMMENDATIONS_KEY, json!(ignored).to_string());
-        drop(storage);
-        for index in 0..self.extensions_viewlet.panes.len() {
-            if model::is_recommendations_query(&Query::parse(&self.extensions_viewlet.panes[index].query).value) {
-                self.load_recommendations_pane(index, cx);
-            }
-        }
-        cx.notify();
-    }
 
     /// `getExtensionsConfigs`: the workspace file's first, then each folder's.
     pub(super) fn extensions_configs(&self) -> Vec<recommendations::ExtensionsConfig> {
@@ -1363,150 +1017,15 @@ impl Workbench {
         self.run_extension_jobs(vec![Job::Delta(to_add, to_remove)], None, cx, |error| error)
     }
 
-    /// `_onDidUninstallExtension`: the uninstalled extension leaves the enablement lists.
-    pub(super) fn reset_extension_enablement(&mut self, id: &str) {
-        let mut profile = self.profile_storage.lock().unwrap();
-        let mut workspace = self.workspace_storage.lock().unwrap();
-        let mut enablement = Enablement { profile: &mut profile, workspace: self.folder.is_some().then_some(&mut *workspace), virtual_workspace: false };
-        enablement.reset(&Identifier { id: id.to_owned(), uuid: None });
-    }
 
-    fn set_all_enablement(&mut self, state: EnablementState, cx: &mut Context<Self>) -> Outcome {
-        let ids: Vec<String> = self.local_extensions().iter().filter(|extension| !extension.is_builtin() && !extension.is_language_pack()).map(|extension| extension.identifier().id).collect();
-        self.set_extension_enablement(&ids, state, cx)
-    }
 
-    /// `extensionsWorkbenchService.outdated`.
-    pub fn outdated_extensions(&self) -> Vec<Extension> {
-        self.local_extensions().into_iter().filter(|extension| extension.outdated()).collect()
-    }
 
-    /// `install(extension)` of the gallery's latest version over the installed one.
-    pub(super) fn update_extension(&mut self, extension: &Extension, cx: &mut Context<Self>) -> Outcome {
-        let pre_release = extension.pre_release();
-        let id = extension.identifier().id;
-        self.install_from_gallery(id, None, pre_release, None, cx)
-    }
 
-    pub(crate) fn registry_startup_delay(&self, cx: &App) -> Duration {
-        if self.stores.enabled().any(|store| store.kind == StoreKind::Static) {
-            self.extensions_viewlet.registry_ready_at.saturating_duration_since(cx.background_executor().now())
-        } else {
-            Duration::ZERO
-        }
-    }
 
-    /// extensionsWorkbenchService.ts eventuallyCheckForUpdates. Only the first check
-    /// splits when there is a static registry. Re-read settings and installs after the wait.
-    fn eventually_check_for_updates(&mut self, scope: UpdateScope, cx: &mut Context<Self>) {
-        let delay = match scope {
-            UpdateScope::Immediate => Duration::ZERO,
-            UpdateScope::Deferred => self.registry_startup_delay(cx),
-            UpdateScope::All => UPDATES_CHECK_INTERVAL,
-        };
-        self.extensions_viewlet.update_check = Some(cx.spawn(async move |workbench, cx| {
-            cx.background_executor().timer(delay).await;
-            let _ = workbench.update(cx, |workbench, cx| {
-                let (check, next) = match scope {
-                    UpdateScope::Immediate if !workbench.registry_startup_delay(cx).is_zero() => (UpdateScope::Immediate, UpdateScope::Deferred),
-                    UpdateScope::Deferred => (UpdateScope::Deferred, UpdateScope::All),
-                    _ => (UpdateScope::All, UpdateScope::All),
-                };
-                if workbench.setting("extensions.autoCheckUpdates") != false {
-                    workbench.check_for_updates_task(check, cx).detach();
-                }
-                workbench.eventually_check_for_updates(next, cx);
-            });
-        }));
-    }
 
-    /// `checkForUpdates`: the latest compatible version of each installed user extension in its store; then
-    /// `autoUpdateExtensions` when `extensions.autoUpdate` is on.
-    pub(super) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
-        self.check_for_updates_task(UpdateScope::All, cx).detach();
-    }
 
-    fn check_for_updates_task(&mut self, scope: UpdateScope, cx: &mut Context<Self>) -> Task<()> {
-        let installed: Vec<_> = self.extensions_viewlet.installed.iter()
-            .filter(|extension| extension.description["isBuiltin"] != true)
-            .filter(|extension| {
-                // A local VSIX has no recorded store. Keep the whole ordered lookup
-                // together so a later gallery cannot win by answering first.
-                let gallery = || extension.description[exthost::stores::STORE_KEY].as_str()
-                    .and_then(|id| self.stores.get(id)).is_some_and(|store| store.kind != StoreKind::Static);
-                match scope {
-                    UpdateScope::All => true,
-                    UpdateScope::Immediate => gallery(),
-                    UpdateScope::Deferred => !gallery(),
-                }
-            })
-            .map(exthost::stores::update_query)
-            .collect();
-        if installed.is_empty() {
-            return Task::ready(());
-        }
-        let stores = self.stores.clone();
-        let fetch = cx.background_executor().spawn(async move { stores.updates(&installed) });
-        cx.spawn(async move |workbench, cx| {
-            let found = match fetch.await {
-                Ok(found) => found,
-                Err(error) => return eprintln!("[extensions] checking for updates: {error:#}"),
-            };
-            let _ = workbench.update(cx, |workbench, cx| {
-                let mut checked = std::collections::HashSet::with_capacity(found.len());
-                for gallery in found {
-                    let id = gallery.id.to_lowercase();
-                    checked.insert(id.clone());
-                    workbench.extensions_viewlet.gallery.insert(id, gallery);
-                }
-                workbench.refresh_extensions_views(cx);
-                workbench.auto_update_extensions(&checked, cx);
-            });
-        })
-    }
 
-    /// `CheckForUpdatesAction`: the check, then a notification of what it found.
-    fn check_for_updates_and_notify(&mut self, cx: &mut Context<Self>) {
-        let check = self.check_for_updates_task(UpdateScope::All, cx);
-        cx.spawn(async move |workbench, cx| {
-            check.await;
-            let _ = workbench.update(cx, |workbench, cx| {
-                let outdated = workbench.outdated_extensions();
-                let message = match outdated.len() {
-                    0 => localize_key(Some("vs/workbench/contrib/extensions/browser/extensions.contribution#noUpdatesAvailable"), "All extensions are up to date.").into(),
-                    1 => "1 extension has an update available.".to_owned(),
-                    count => format!("{count} extensions have updates available."),
-                };
-                drop(workbench.prompt_notification(Severity::Info, message, &[]));
-                cx.notify();
-            });
-        })
-        .detach();
-    }
 
-    /// `autoUpdateExtensions`: `shouldAutoUpdateExtension` with `extensions.autoUpdate`, the per extension choice,
-    /// and `extensions.autoUpdateDelay` hours after the gallery published the version.
-    fn auto_update_extensions(&mut self, checked: &std::collections::HashSet<String>, cx: &mut Context<Self>) {
-        let on = self.auto_update_on();
-        let selected = self.auto_update_selection();
-        let delay_hours = self.setting("extensions.autoUpdateDelay").as_f64().unwrap_or(12.);
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |elapsed| elapsed.as_millis() as f64);
-        for extension in self.outdated_extensions() {
-            let id = extension.identifier().id.to_lowercase();
-            if !checked.contains(&id) || self.extensions_viewlet.installing.contains(&id) {
-                continue;
-            }
-            let wanted = match on {
-                true => !selected.contains(&format!("-{id}")) && !matches!(extension.enablement, EnablementState::DisabledGlobally | EnablementState::DisabledWorkspace),
-                false => auto_updated_while_off(&selected, &extension),
-            };
-            let published = extension.gallery.as_ref().and_then(|gallery| iso_millis(&gallery.last_updated)).unwrap_or(0.);
-            let delayed = published > 0. && now - published < delay_hours * 3_600_000.;
-            if wanted && !delayed {
-                drop(self.update_extension(&extension, cx));
-            }
-        }
-    }
 
     /// The stored per extension choices (`extensions.autoUpdate` storage key): ids to update, `-id` to skip.
     fn auto_update_selection(&self) -> Vec<String> {
@@ -1514,52 +1033,8 @@ impl Workbench {
         storage.get("extensions.autoUpdate").and_then(|text| serde_json::from_str::<Vec<String>>(text).ok()).unwrap_or_default()
     }
 
-    /// `ToggleAutoUpdateForExtensionAction` (`updateAutoUpdateEnablementFor(extension)`): with auto update on, `-id`
-    /// marks it skipped; off, `id` marks it updated and `-id` skips it while its publisher is auto updated.
-    fn toggle_auto_update_for(&mut self, extension: &Extension, cx: &mut Context<Self>) {
-        let mut selected = self.auto_update_selection();
-        let id = extension.identifier().id.to_lowercase();
-        let skip = format!("-{id}");
-        let remove = |selected: &mut Vec<String>, entry: &str| selected.retain(|selected| selected != entry);
-        if self.auto_update_on() {
-            match selected.contains(&skip) {
-                true => remove(&mut selected, &skip),
-                false => selected.push(skip),
-            }
-        } else {
-            let enable = !auto_updated_while_off(&selected, extension);
-            let publisher = selected.contains(&extension.publisher().to_lowercase());
-            remove(&mut selected, &id);
-            remove(&mut selected, &skip);
-            match (enable, publisher) {
-                (true, false) => selected.push(id),
-                (false, true) => selected.push(skip),
-                _ => {}
-            }
-        }
-        self.write_auto_update_selection(selected, cx);
-    }
 
-    /// `ToggleAutoUpdatesForPublisherAction` (`updateAutoUpdateEnablementFor(publisher)`), run while auto update is off.
-    fn toggle_auto_update_for_publisher(&mut self, publisher: &str, cx: &mut Context<Self>) {
-        let mut selected = self.auto_update_selection();
-        let publisher = publisher.to_lowercase();
-        match selected.contains(&publisher) {
-            true => selected.retain(|selected| *selected != publisher),
-            false => selected.push(publisher),
-        }
-        self.write_auto_update_selection(selected, cx);
-    }
 
-    fn write_auto_update_selection(&mut self, selected: Vec<String>, cx: &mut Context<Self>) {
-        let mut storage = self.profile_storage.lock().unwrap();
-        match selected.is_empty() {
-            true => storage.delete("extensions.autoUpdate"),
-            false => storage.set("extensions.autoUpdate", json!(selected).to_string()),
-        }
-        drop(storage);
-        cx.notify();
-    }
 
     /// `isAutoUpdateEnabled`: `extensions.autoUpdate` is neither false, "off" nor "onlySelectedExtensions".
     pub(super) fn auto_update_on(&self) -> bool {
@@ -1628,18 +1103,6 @@ impl Workbench {
         .detach();
     }
 
-    /// Writes a user setting from a command (the auto update actions).
-    fn write_user_setting_value(&mut self, key: &str, value: Value, cx: &mut Context<Self>) -> Outcome {
-        let mut settings = self.settings.lock().unwrap();
-        match settings.update_value_derived(key, Some(&value)) {
-            Ok(change) if !change.is_empty() => self.host.send_configuration_change(&settings, &change),
-            Ok(_) => {}
-            Err(error) => return Outcome::error(error.to_string()),
-        }
-        drop(settings);
-        cx.notify();
-        Outcome::done()
-    }
 }
 
 /// `queryGallery`'s options of a query, but its page: `@sort:` and the install count order of `@popular` as upstream,
@@ -1709,27 +1172,7 @@ pub fn iso_millis(date: &str) -> Option<f64> {
     Some(days as f64 * 86_400_000. + hours * 3_600_000. + minutes * 60_000. + seconds * 1000.)
 }
 
-/// `extension.url`: the page of a gallery extension in its store; none when the store has no item URL.
-fn gallery_link(extension: &Extension) -> Option<&str> {
-    extension.gallery.as_ref().map(|gallery| gallery.detail_link.as_str()).filter(|link| !link.is_empty())
-}
 
-/// `CopyExtensionAction`: name, id, description, version, publisher and, when it has one, the link of its store's page.
-fn copy_text(stores: &exthost::stores::Stores, extension: &Extension) -> String {
-    let mut lines = vec![
-        crate::nls::localize_args("vs/workbench/contrib/extensions/browser/extensionsCopyActions#extensionInfoName", "Name: {0}", &[extension.display_name()]),
-        crate::nls::localize_args("vs/workbench/contrib/extensions/browser/extensionsCopyActions#extensionInfoId", "Id: {0}", &[&extension.identifier().id]),
-        crate::nls::localize_args("vs/workbench/contrib/extensions/browser/extensionsCopyActions#extensionInfoDescription", "Description: {0}", &[extension.description()]),
-        crate::nls::localize_args("vs/workbench/contrib/extensions/browser/extensionsCopyActions#extensionInfoVersion", "Version: {0}", &[extension.version()]),
-        crate::nls::localize_args("vs/workbench/contrib/extensions/browser/extensionsCopyActions#extensionInfoPublisher", "Publisher: {0}", &[extension.publisher_display_name()]),
-    ];
-    if let Some(link) = gallery_link(extension) {
-        let store = extension.store().unwrap_or_default();
-        let store = stores.get(store).map_or(store, |store| store.name.as_str());
-        lines.push(format!("{store} Link: {link}"));
-    }
-    lines.join("\n")
-}
 
 #[cfg(test)]
 mod tests;

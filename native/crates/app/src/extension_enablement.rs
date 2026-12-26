@@ -247,12 +247,6 @@ impl Enablement<'_> {
         true
     }
 
-    /// `_reset` after an uninstall: the extension leaves every list.
-    pub fn reset(&mut self, identifier: &Identifier) {
-        self.remove_from_workspace(DISABLED_EXTENSIONS_STORAGE_PATH, identifier);
-        self.remove_from_workspace(ENABLED_EXTENSIONS_STORAGE_PATH, identifier);
-        remove(self.profile, DISABLED_EXTENSIONS_STORAGE_PATH, identifier);
-    }
 
     fn remove_from_workspace(&mut self, key: &str, identifier: &Identifier) {
         if let Some(workspace) = self.workspace.as_deref_mut() {

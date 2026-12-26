@@ -15,10 +15,6 @@ use crate::filters::{FuzzyScoreOptions, Matches, create_matches, fuzzy_score};
 use crate::suggest::memory::kind_from_string;
 use crate::symbol_icons::completion_kind_icon;
 
-/// suggestWidget.ts: 12 rows show, 430px wide, the large corner radius.
-const MAX_VISIBLE: usize = 12;
-const WIDTH: f32 = 430.;
-const RADIUS: f32 = 8.;
 /// `CompletionItemKind.Text`, the kind of a history suggestion.
 const KIND_TEXT: u64 = 18;
 
@@ -56,38 +52,6 @@ enum SuggestCommand {
 }
 
 impl Workbench {
-    /// The suggest commands run on the Debug Console input while it has the focus and the widget shows, else on the
-    /// handlers registered before them.
-    pub(in crate::workbench) fn register_repl_suggest_commands(&mut self) {
-        let page = MAX_VISIBLE as isize - 1;
-        let commands = [
-            ("editor.action.triggerSuggest", SuggestCommand::Trigger),
-            ("acceptSelectedSuggestion", SuggestCommand::Accept),
-            ("hideSuggestWidget", SuggestCommand::Hide),
-            ("selectNextSuggestion", SuggestCommand::Select(1, true)),
-            ("selectPrevSuggestion", SuggestCommand::Select(-1, true)),
-            ("selectNextPageSuggestion", SuggestCommand::Select(page, false)),
-            ("selectPrevPageSuggestion", SuggestCommand::Select(-page, false)),
-        ];
-        for (id, command) in commands {
-            let previous = self.commands.get(id);
-            self.commands.register(id, move |workbench, args, window, cx| {
-                let input_focused = workbench.debug_console.input_focus.is_focused(window);
-                let applies = input_focused && (matches!(command, SuggestCommand::Trigger) || workbench.debug_console.suggest.is_some());
-                if !applies {
-                    return previous.as_ref().map_or_else(Outcome::done, |handler| handler(workbench, args, window, cx));
-                }
-                match command {
-                    SuggestCommand::Trigger => workbench.request_repl_completions(cx),
-                    SuggestCommand::Accept => workbench.accept_repl_suggestion(None, window, cx),
-                    SuggestCommand::Hide => workbench.hide_repl_suggest(),
-                    SuggestCommand::Select(delta, wrap) => workbench.debug_console.suggest.as_mut().expect("checked above").select(delta, wrap),
-                }
-                cx.notify();
-                Outcome::done()
-            });
-        }
-    }
 
     /// The keys the suggest keybindings read while the input has the focus.
     pub(in crate::workbench) fn repl_suggest_context(&self, context: &mut crate::contextkey::KeyContext) {
@@ -170,97 +134,10 @@ impl Workbench {
         }));
     }
 
-    /// The item replaces its range; its selection is selected.
-    fn accept_repl_suggestion(&mut self, index: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(suggest) = self.debug_console.suggest.take() else { return };
-        let item = suggest.items[index.unwrap_or(suggest.selected)].clone();
-        self.hide_repl_suggest();
-        let input = &mut self.debug_console.input;
-        input.insert(Some(item.range.clone()), &item.insert_text);
-        if let Some((start, length)) = item.selection {
-            input.select(item.range.start + start, item.range.start + start + length);
-        }
-        window.focus(&self.debug_console.input_focus, cx);
-        cx.notify();
-    }
 
-    /// The widget above the input, at the caret, while the input has the focus.
-    pub(in crate::workbench) fn repl_suggest_widget(&self, text_left: f32, input_height: f32, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let console = &self.debug_console;
-        let suggest = console.suggest.as_ref().filter(|_| console.input_focus.is_focused(window))?;
-        let left = text_left + console.input_view.x_of_char(&console.input.value, console.input.selection.1);
-        let row_height = (12_f32 * 1.4).round();
-        let rows = suggest.items.iter().enumerate().skip(suggest.top).take(MAX_VISIBLE).map(|(index, item)| {
-            let selected = index == suggest.selected;
-            let (foreground, highlight) = match selected {
-                true => (self.color("editorSuggestWidget.selectedForeground"), self.color("editorSuggestWidget.focusHighlightForeground")),
-                false => (self.color("editorSuggestWidget.foreground"), self.color("editorSuggestWidget.highlightForeground")),
-            };
-            let (codicon, icon_color) = completion_kind_icon(item.kind);
-            let icon_color = match (selected, icon_color) {
-                (true, _) => self.theme.color("editorSuggestWidget.selectedIconForeground").unwrap_or(foreground),
-                (false, Some(key)) => self.foreground_or(key),
-                (false, None) => foreground,
-            };
-            div()
-                .id(("repl-suggest", index))
-                .h(px(row_height))
-                .pl(px(2.))
-                .pr(px(10.))
-                .flex()
-                .items_center()
-                .whitespace_nowrap()
-                .overflow_hidden()
-                .cursor_pointer()
-                .text_color(foreground)
-                .when(selected, |row| row.bg(self.color("editorSuggestWidget.selectedBackground")))
-                .child(div().flex_none().mr(px(4.)).child(self.icon(codicon, 16., 16., icon_color)))
-                .child(highlighted(&item.label.replace(['\r', '\n'], ""), &item.matches, highlight).flex_none())
-                .children(item.description.as_ref().map(|description| div().ml_auto().pl(px(8.)).opacity(0.7).overflow_hidden().text_ellipsis().child(description.clone())))
-                .on_mouse_down(MouseButton::Left, cx.listener(move |workbench, _, window, cx| {
-                    cx.stop_propagation();
-                    workbench.accept_repl_suggestion(Some(index), window, cx);
-                }))
-        });
-        Some(
-            div()
-                .id("repl-suggest-widget")
-                .debug_selector(|| "repl-suggest-widget".into())
-                .absolute()
-                .bottom(px(input_height))
-                .left(px(left))
-                .w(px(WIDTH))
-                .rounded(px(RADIUS))
-                .overflow_hidden()
-                .when_some(self.theme.color("editorSuggestWidget.border"), |widget, border| widget.border_1().border_color(border))
-                .bg(self.color("editorSuggestWidget.background"))
-                .shadow(vec![gpui::BoxShadow { color: self.color("widget.shadow").into(), offset: gpui::point(px(0.), px(2.)), blur_radius: px(8.), spread_radius: px(0.), inset: false }])
-                .on_scroll(cx.listener(move |workbench, event: &ScrollEvent, window, cx| {
-                    let Some(suggest) = &mut workbench.debug_console.suggest else { return };
-                    let delta = f32::from(event.delta.pixel_delta(window.line_height()).y);
-                    let rows = (-delta / row_height).round() as isize;
-                    suggest.top = suggest.top.saturating_add_signed(rows).min(suggest.items.len().saturating_sub(MAX_VISIBLE));
-                    cx.notify();
-                }))
-                .children(rows)
-                // repl.ts `options.suggest = { showStatusBar: true }`.
-                .child(self.suggest_status_bar(12., row_height, window, cx)),
-        )
-    }
 }
 
 impl ReplSuggest {
-    /// `selectNext`/`selectPrevious` wrap around the ends; the page moves stop at them.
-    fn select(&mut self, delta: isize, wrap: bool) {
-        let count = self.items.len() as isize;
-        let target = self.selected as isize + delta;
-        self.selected = if wrap { target.rem_euclid(count) } else { target.clamp(0, count - 1) } as usize;
-        if self.selected < self.top {
-            self.top = self.selected;
-        } else if self.selected >= self.top + MAX_VISIBLE {
-            self.top = self.selected + 1 - MAX_VISIBLE;
-        }
-    }
 }
 
 /// wordCharacters of the default word definition: what continues a quick suggestion.

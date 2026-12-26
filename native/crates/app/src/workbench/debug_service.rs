@@ -14,7 +14,6 @@ use gpui::{AsyncWindowContext, Context, WeakEntity, Window};
 use serde_json::{Map, Value, json};
 
 use super::Workbench;
-use super::debug_task_runner::{DebugTasks, run_debug_tasks, run_task, run_task_and_check_errors};
 use crate::commands::{Outcome, error_value};
 use crate::debug::configuration::{self, Debugger, Launch};
 use crate::debug::session::{self, ReplElement, Session, Severity, StackFrame, State, Variable};
@@ -266,137 +265,7 @@ impl Workbench {
         .detach();
     }
 
-    /// MainThreadDebugService's methods.
-    pub(crate) fn handle_debug_request(&mut self, request: ForwardedRequest, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
-        let args = request.args;
-        let arg = |index: usize| args.get(index).cloned().unwrap_or(Value::Null);
-        match request.method.as_str() {
-            "$registerDebugTypes" => {
-                self.debug.adapter_types = arg(0).as_array().into_iter().flatten().filter_map(|value| value.as_str().map(str::to_owned)).collect();
-                self.debug.debuggers = configuration::debuggers(&self.extensions);
-            }
-            "$sessionCached" => _ = self.debug.known_sessions.insert(arg(0).as_str().unwrap_or_default().to_owned()),
-            "$acceptDAMessage" => self.accept_adapter_message(arg(0).as_u64().unwrap_or_default() as u32, &session::from_adapter_paths(&arg(1)), window, cx),
-            "$acceptDAError" => {
-                let handle = arg(0).as_u64().unwrap_or_default() as u32;
-                let message = arg(2).as_str().unwrap_or_default().to_owned();
-                self.adapter_exited(handle, Some(message), window, cx);
-            }
-            "$acceptDAExit" => self.adapter_exited(arg(0).as_u64().unwrap_or_default() as u32, None, window, cx),
-            "$registerDebugConfigurationProvider" => self.debug.providers.push(ConfigurationProvider {
-                debug_type: arg(0).as_str().unwrap_or_default().to_owned(),
-                trigger_kind: arg(1).as_i64().unwrap_or_default(),
-                has_provide: arg(2) == true,
-                has_resolve: arg(3) == true,
-                has_resolve2: arg(4) == true,
-                handle: arg(5).as_i64().unwrap_or_default(),
-            }),
-            "$unregisterDebugConfigurationProvider" => self.debug.providers.retain(|provider| Some(provider.handle) != arg(0).as_i64()),
-            "$registerDebugAdapterDescriptorFactory" | "$unregisterDebugAdapterDescriptorFactory" => {}
-            "$startDebugging" => {
-                let folder = crate::debug::configuration_folder(&arg(0));
-                let mut options = arg(2);
-                // mainThreadDebugService.ts: the host's options carry the parent's id, the session wants the parent.
-                if options.is_null() {
-                    options = json!({});
-                }
-                return Outcome::Pending(self.start_debugging(folder, arg(1), options, DebugTasks::PreLaunch, window, cx));
-            }
-            "$stopDebugging" => return Outcome::Pending(self.stop_session(arg(0).as_str().map(str::to_owned), false, false, window, cx)),
-            "$setDebugSessionName" => {
-                let id = arg(0).as_str().unwrap_or_default().to_owned();
-                let name = arg(1).as_str().unwrap_or_default().to_owned();
-                if let Some(session) = self.debug.session_mut(&id) {
-                    session.name = name.clone();
-                    let dto = session.dto();
-                    self.host.send("ExtHostDebugService", "$acceptDebugSessionNameChanged", vec![dto, json!(name)]);
-                    cx.notify();
-                }
-            }
-            "$customDebugAdapterRequest" => {
-                let id = arg(0).as_str().unwrap_or_default().to_owned();
-                if self.debug.session(&id).is_none() {
-                    return Outcome::error("debug session not found");
-                }
-                return Outcome::Pending(self.dap_request(&id, arg(1).as_str().unwrap_or_default(), arg(2)));
-            }
-            "$getDebugProtocolBreakpoint" => {
-                let (session, id) = (arg(0).as_str().unwrap_or_default().to_owned(), arg(1).as_str().unwrap_or_default().to_owned());
-                let model = &self.debug.model;
-                let bases = model.breakpoints.iter().map(|breakpoint| &breakpoint.base).chain(model.function_breakpoints.iter().map(|breakpoint| &breakpoint.base));
-                let found = bases.chain(model.data_breakpoints.iter().map(|breakpoint| &breakpoint.base)).find(|base| base.id == id).and_then(|base| base.debug_protocol_breakpoint(&session));
-                return Outcome::Ready(Ok(found.unwrap_or(Value::Null)));
-            }
-            "$appendDebugConsole" => {
-                let session_id = self.debug.focus.session.clone().unwrap_or_default();
-                self.append_to_repl(&session_id, arg(0).as_str().unwrap_or_default(), Severity::Info, None, cx);
-            }
-            "$registerBreakpoints" => self.register_host_breakpoints(arg(0).as_array().map_or(&[], Vec::as_slice), cx),
-            "$unregisterBreakpoints" => {
-                let ids = |index: usize| -> Vec<String> { arg(index).as_array().into_iter().flatten().filter_map(|id| id.as_str().map(str::to_owned)).collect() };
-                let mut change = self.debug.model.remove_breakpoints(&ids(0));
-                for id in ids(1) {
-                    change.removed.extend(self.debug.model.remove_function_breakpoints(Some(&id)).removed);
-                }
-                for id in ids(2) {
-                    change.removed.extend(self.debug.model.remove_data_breakpoints(Some(&id)).removed);
-                }
-                self.breakpoints_changed(change, true, cx);
-            }
-            "$registerDebugVisualizer" | "$unregisterDebugVisualizer" | "$registerDebugVisualizerTree" | "$unregisterDebugVisualizerTree" => self.handle_visualizer_request(&request.method, &args),
-            _ => {}
-        }
-        Outcome::done()
-    }
 
-    /// `$registerBreakpoints`: source breakpoints by resource, function and data breakpoints.
-    fn register_host_breakpoints(&mut self, dtos: &[Value], cx: &mut Context<Self>) {
-        let mut change = BreakpointsChange::default();
-        let text = |value: &Value, key: &str| value[key].as_str().map(str::to_owned);
-        for dto in dtos {
-            match dto["type"].as_str() {
-                Some("sourceMulti") => {
-                    let data = dto["lines"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|line| BreakpointData {
-                            id: text(line, "id"),
-                            line: line["line"].as_u64().unwrap_or_default() as u32 + 1,
-                            column: line["character"].as_u64().filter(|character| *character > 0).map(|character| character as u32 + 1),
-                            enabled: line["enabled"] != false,
-                            condition: text(line, "condition"),
-                            hit_condition: text(line, "hitCondition"),
-                            log_message: text(line, "logMessage"),
-                            mode: text(line, "mode"),
-                            mode_label: None,
-                            triggered_by: None,
-                        })
-                        .collect();
-                    change.added.extend(self.debug.model.add_breakpoints(&dto["uri"], data).added);
-                }
-                Some("function") => {
-                    let options = json!({ "enabled": dto["enabled"], "condition": dto["condition"], "hitCondition": dto["hitCondition"], "logMessage": dto["logMessage"], "mode": dto["mode"] });
-                    change.added.extend(self.debug.model.add_function_breakpoint(dto["functionName"].as_str().unwrap_or_default(), &options, text(dto, "id")).added);
-                }
-                Some("data") => {
-                    let options = json!({ "enabled": dto["enabled"], "condition": dto["condition"], "hitCondition": dto["hitCondition"], "logMessage": dto["logMessage"] });
-                    let breakpoint = DataBreakpoint {
-                        base: crate::debug::base_breakpoint(text(dto, "id").unwrap_or_else(crate::debug::generate_uuid), &options),
-                        description: text(dto, "label").unwrap_or_default(),
-                        data_id: text(dto, "dataId").unwrap_or_default(),
-                        can_persist: dto["canPersist"] == true,
-                        access_type: text(dto, "accessType").unwrap_or_else(|| "write".into()),
-                        access_types: None,
-                    };
-                    change.added.extend(self.debug.model.add_data_breakpoint(breakpoint).added);
-                }
-                _ => {}
-            }
-        }
-        // The host already knows these breakpoints; it ignores the delta of ids it has.
-        self.breakpoints_changed(change, true, cx);
-    }
 
     /// The model changed: storage, the extension host (unless only sessions changed) and the sessions.
     pub(crate) fn breakpoints_changed(&mut self, change: BreakpointsChange, send_to_sessions: bool, cx: &mut Context<Self>) {
@@ -503,127 +372,9 @@ impl Workbench {
         receiver
     }
 
-    fn send_response(&mut self, session_id: &str, request: &Value, result: Result<Value, String>) {
-        let Some(session) = self.debug.session_mut(session_id) else { return };
-        let mut response = json!({ "type": "response", "seq": 0, "command": request["command"], "request_seq": request["seq"], "success": result.is_ok() });
-        match result {
-            Ok(body) if !body.is_null() => response["body"] = body,
-            Ok(_) => {}
-            Err(message) => response["message"] = json!(message),
-        }
-        let handle = session.handle;
-        let response = session.number(response);
-        self.host.send("ExtHostDebugService", "$sendDAMessage", vec![json!(handle), response]);
-    }
 
-    /// One message of an adapter: a response, an event, or a reverse request.
-    fn accept_adapter_message(&mut self, handle: u32, message: &Value, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session_id) = self.debug.session_by_handle(handle).map(|session| session.id.clone()) else { return };
-        match message["type"].as_str() {
-            Some("response") => {
-                if let Some(session) = self.debug.session_mut(&session_id) {
-                    session.accept_response(message);
-                }
-            }
-            Some("event") => self.accept_adapter_event(&session_id, message, window, cx),
-            Some("request") => self.accept_reverse_request(&session_id, message, window, cx),
-            _ => {}
-        }
-    }
 
-    /// rawDebugSession.ts `dispatchRequest`: `runInTerminal` goes to the host, `startDebugging` starts a child.
-    fn accept_reverse_request(&mut self, session_id: &str, request: &Value, window: &mut Window, cx: &mut Context<Self>) {
-        let arguments = request["arguments"].clone();
-        let answer_with = |reply: Reply, session_id: String, request: Value, body: fn(Value) -> Result<Value, String>, window: &mut Window, cx: &mut Context<Self>| {
-            cx.spawn_in(window, async move |this, cx| {
-                let result = answer(reply).await.and_then(body);
-                let _ = on_workbench(&this, cx, |workbench, _, _| workbench.send_response(&session_id, &request, result));
-            })
-            .detach();
-        };
-        match request["command"].as_str() {
-            Some("runInTerminal") => {
-                let reply = self.host.call("ExtHostDebugService", "$runInTerminal", vec![arguments, json!(session_id)]);
-                answer_with(reply, session_id.to_owned(), request.clone(), |pid| Ok(if pid.is_number() { json!({ "shellProcessId": pid }) } else { json!({}) }), window, cx);
-            }
-            Some("startDebugging") => {
-                let Some(session) = self.debug.session(session_id) else { return };
-                let mut configuration = arguments["configuration"].clone();
-                configuration["request"] = arguments["request"].clone();
-                configuration["type"] = json!(session.session_type());
-                if configuration["name"].as_str().is_none() {
-                    configuration["name"] = json!(session.name);
-                }
-                let folder = session.folder_uri.as_ref().and_then(crate::debug::configuration_folder);
-                let reply = self.start_debugging(folder, configuration, json!({ "parentSessionID": session_id }), DebugTasks::PreLaunch, window, cx);
-                answer_with(reply, session_id.to_owned(), request.clone(), |started| if started == true { Ok(Value::Null) } else { Err("Failed to start debugging".into()) }, window, cx);
-            }
-            Some("launchVSCode") => {
-                let opened = super::host::open_extension_development_host_window(&launch_vs_code_args(&arguments), cx);
-                self.send_response(session_id, request, opened.map(|()| json!({})).map_err(|error| format!("{error:#}")));
-            }
-            _ => self.send_response(session_id, request, Err(format!("Unknown request '{}'", request["command"].as_str().unwrap_or_default()))),
-        }
-    }
 
-    /// rawDebugSession.ts's event switch with debugSession.ts's listeners.
-    fn accept_adapter_event(&mut self, session_id: &str, event: &Value, window: &mut Window, cx: &mut Context<Self>) {
-        let body = &event["body"];
-        match event["event"].as_str().unwrap_or_default() {
-            // An `initialized` event in the same batch as the initialize response waits for the launch request, which
-            // upstream sends in the response's continuation, before any other message.
-            "initialized" => match self.debug.session_mut(session_id) {
-                Some(session) if !session.initialized => session.initialized_event_pending = true,
-                _ => self.session_initialized(session_id.to_owned(), window, cx),
-            },
-            "stopped" => self.session_stopped(session_id.to_owned(), body.clone(), window, cx),
-            "continued" => {
-                let thread = if body["allThreadsContinued"] == false { body["threadId"].as_i64() } else { None };
-                self.threads_continued(session_id, thread, cx);
-            }
-            "thread" => match body["reason"].as_str() {
-                Some("exited") => {
-                    if let Some(session) = self.debug.session_mut(session_id) {
-                        session.threads.retain(|thread| Some(thread.id) != body["threadId"].as_i64());
-                    }
-                    cx.notify();
-                }
-                _ => self.fetch_threads(session_id.to_owned(), window, cx),
-            },
-            "output" => self.accept_output_event(session_id, body, cx),
-            "breakpoint" => self.accept_breakpoint_event(session_id, body, cx),
-            "terminated" => {
-                if !body["restart"].is_null() && body["restart"] != false {
-                    drop(self.restart_session(session_id.to_owned(), Some(body["restart"].clone()), window, cx));
-                } else {
-                    // debugSession.ts `onDidTerminateDebugee`: the session disconnects itself, whoever manages its lifecycle.
-                    drop(self.raw_disconnect(session_id.to_owned(), false, Debuggee::Keep, window, cx));
-                }
-            }
-            "loadedSource" => {
-                if let Some(session) = self.debug.session_mut(session_id) {
-                    session.accept_loaded_source(body);
-                }
-                cx.notify();
-            }
-            "capabilities" => {
-                if let (Some(session), Some(capabilities)) = (self.debug.session_mut(session_id), body["capabilities"].as_object()) {
-                    for (key, value) in capabilities {
-                        session.capabilities[key] = value.clone();
-                    }
-                }
-                cx.notify();
-            }
-            "invalidated" => self.refresh_focus(window, cx),
-            "memory" => self.debug_memory_session_changed(session_id, body["memoryReference"].as_str()),
-            "exited" | "progressStart" | "progressUpdate" | "progressEnd" | "process" | "module" => {}
-            _ => {
-                let Some(session) = self.debug.session(session_id) else { return };
-                let dto = self.debug.session_dto(session);
-                self.host.send("ExtHostDebugService", "$acceptDebugSessionCustomEvent", vec![dto, event.clone()]);
-            }
-        }
-    }
 
     /// debugSession.ts `onDidInitialize`: breakpoints, then `configurationDone`, then the threads.
     fn session_initialized(&mut self, session_id: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -770,43 +521,7 @@ impl Workbench {
         receiver
     }
 
-    /// debugSession.ts `onDidBreakpoint`: an adapter's breakpoint changed, by its adapter id.
-    fn accept_breakpoint_event(&mut self, session_id: &str, body: &Value, cx: &mut Context<Self>) {
-        let breakpoint = &body["breakpoint"];
-        let Some(adapter_id) = breakpoint["id"].as_i64() else { return };
-        let capabilities = self.debug.session(session_id).map(|session| session.capabilities.clone()).unwrap_or_default();
-        let model = &mut self.debug.model;
-        let bases = model.breakpoints.iter().map(|breakpoint| &breakpoint.base).chain(model.function_breakpoints.iter().map(|breakpoint| &breakpoint.base));
-        let Some(id) = bases.chain(model.data_breakpoints.iter().map(|breakpoint| &breakpoint.base)).find(|base| base.id_from_adapter(session_id) == Some(adapter_id)).map(|base| base.id.clone()) else { return };
-        match body["reason"].as_str() {
-            Some("removed") => clear_one_session_data(model, session_id, &id),
-            _ => set_one_session_data(model, session_id, &capabilities, &id, breakpoint),
-        }
-        self.update_breakpoints_hint(cx);
-        cx.notify();
-    }
 
-    /// debugSession.ts `onDidOutput`: telemetry is dropped, `important` also shows a notification.
-    fn accept_output_event(&mut self, session_id: &str, body: &Value, cx: &mut Context<Self>) {
-        let category = body["category"].as_str();
-        if category == Some("telemetry") {
-            return;
-        }
-        if category == Some("important") {
-            self.notify_warning(body["output"].as_str().unwrap_or_default().to_owned());
-            return;
-        }
-        let severity = session::output_severity(category);
-        let source = body["source"]["path"].as_str().map(|path| (path.to_owned(), body["line"].as_u64().unwrap_or(1) as u32));
-        if body["variablesReference"].as_i64().is_some_and(|reference| reference > 0) {
-            let mut variable = Variable::from_dap(body);
-            variable.value = body["output"].as_str().unwrap_or_default().trim_end().to_owned();
-            self.debug.repl.push(ReplElement::Variable { session_id: session_id.to_owned(), variable, severity });
-            cx.notify();
-            return;
-        }
-        self.append_to_repl(session_id, body["output"].as_str().unwrap_or_default(), severity, source, cx);
-    }
 
     /// replModel.ts `appendToRepl`: text joins the last unfinished line; a repeated line counts up.
     pub(crate) fn append_to_repl(&mut self, session_id: &str, text: &str, severity: Severity, source: Option<(String, u32)>, cx: &mut Context<Self>) {
@@ -829,81 +544,8 @@ impl Workbench {
         .detach();
     }
 
-    /// debugSession.ts `handleStop` and debugService.ts's focus: threads, the top frame, focus, then the rest.
-    fn session_stopped(&mut self, session_id: String, body: Value, window: &mut Window, cx: &mut Context<Self>) {
-        self.remove_run_to_cursor_breakpoint(cx);
-        // Sent at once with `hitBreakpointIds`, as the dependent breakpoints may take a moment to set.
-        if let Some(hit) = body["hitBreakpointIds"].as_array() {
-            let hit: Vec<String> = self.debug.model.breakpoints.iter().filter(|breakpoint| breakpoint.base.id_from_adapter(&session_id).is_some_and(|id| hit.contains(&json!(id)))).map(|breakpoint| breakpoint.id().to_owned()).collect();
-            self.enable_dependent_breakpoints(&session_id, &hit, cx);
-        }
-        let threads = self.dap_request(&session_id, "threads", Value::Null);
-        cx.spawn_in(window, async move |this, cx| {
-            let threads = answer(threads).await.unwrap_or_default();
-            let thread_id = body["threadId"].as_i64();
-            let ids = on_workbench(&this, cx, |workbench, _, _| {
-                let session = workbench.debug.session_mut(&session_id)?;
-                session.set_threads(threads["threads"].as_array().map_or(&[], Vec::as_slice));
-                session.stop_threads(&body);
-                Some(session.threads.iter().filter(|thread| thread.stopped).map(|thread| thread.id).collect::<Vec<i64>>())
-            });
-            let Ok(Some(ids)) = ids else { return };
-            // The stopped thread first, as handleStop fetches its call stack before the others'.
-            let mut ordered: Vec<i64> = thread_id.into_iter().filter(|id| ids.contains(id)).collect();
-            ordered.extend(ids.iter().filter(|id| Some(**id) != thread_id));
-            for (index, id) in ordered.into_iter().enumerate() {
-                let reply = on_workbench(&this, cx, |workbench, _, _| workbench.dap_request(&session_id, "stackTrace", json!({ "threadId": id, "startFrame": 0, "levels": 20 })));
-                let Ok(reply) = reply else { return };
-                let frames = answer(reply).await.unwrap_or_default();
-                let focus_now = index == 0;
-                let _ = on_workbench(&this, cx, |workbench, window, cx| {
-                    workbench.accept_stack_trace(&session_id, id, &frames);
-                    if focus_now && Some(id) == thread_id && body["hitBreakpointIds"].is_null() && body["reason"] == "breakpoint" {
-                        let hit = workbench.breakpoints_at_top_frame(&session_id, id);
-                        workbench.enable_dependent_breakpoints(&session_id, &hit, cx);
-                    }
-                    if focus_now {
-                        workbench.focus_after_stop(&session_id, id, &body["reason"], window, cx);
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
 
-    /// debugSession.ts `getBreakpointsAtPosition` for the thread's top frame.
-    fn breakpoints_at_top_frame(&self, session_id: &str, thread_id: i64) -> Vec<String> {
-        let Some(frame) = self.debug.session(session_id).and_then(|session| session.thread(thread_id)).and_then(|thread| thread.frames.first()) else { return Vec::new() };
-        let Some(path) = frame.path() else { return Vec::new() };
-        let frame_uri = crate::editor::uri_string("file", std::path::Path::new(path));
-        let in_file = self.debug.model.breakpoints.iter().filter(|breakpoint| breakpoint.uri["scheme"] == "file" && breakpoint.uri_string() == frame_uri);
-        let at_frame = in_file.filter(|breakpoint| (frame.line..=frame.end_line).contains(&breakpoint.line_number()) && breakpoint.column().is_none_or(|column| (frame.column..=frame.end_column).contains(&column)));
-        at_frame.map(|breakpoint| breakpoint.id().to_owned()).collect()
-    }
 
-    /// debugSession.ts `enableDependentBreakpoints`: the enabled breakpoints a hit one triggers now trigger in this
-    /// session and their files are sent again; resuming waits for the sends (`_waitToResume`).
-    fn enable_dependent_breakpoints(&mut self, session_id: &str, hit: &[String], cx: &mut Context<Self>) {
-        let mut uris = Vec::new();
-        for breakpoint in &mut self.debug.model.breakpoints {
-            if breakpoint.base.enabled && breakpoint.triggered_by.as_ref().is_some_and(|id| hit.contains(id)) {
-                if !breakpoint.sessions_did_trigger.iter().any(|id| id == session_id) {
-                    breakpoint.sessions_did_trigger.push(session_id.to_owned());
-                }
-                uris.push(breakpoint.uri_string());
-            }
-        }
-        uris.sort_unstable();
-        uris.dedup();
-        let sends: Vec<Reply> = uris.iter().map(|uri| self.send_breakpoints(session_id, uri, false, cx)).collect();
-        let wait = cx.background_executor().spawn(async move {
-            futures::future::join_all(sends).await;
-        });
-        if let Some(session) = self.debug.session_mut(session_id) {
-            session.wait_to_resume = Some(futures::FutureExt::shared(wait));
-        }
-    }
 
     /// callStackView.ts "Load More Stack Frames": the next 20 frames after those fetched.
     pub(crate) fn fetch_more_frames(&mut self, session_id: &str, thread_id: i64, cx: &mut Context<Self>) {
@@ -952,40 +594,7 @@ impl Workbench {
         thread.total_frames = body["totalFrames"].as_u64().filter(|total| *total as usize > thread.frames.len());
     }
 
-    /// The focus after a stop: the focused session or none focused takes the stopped thread
-    /// (debugService.ts `onDidStop` with `focusStackFrame`), and `debug.openDebug: openOnDebugBreak` shows the view on a breakpoint.
-    fn focus_after_stop(&mut self, session_id: &str, thread_id: i64, reason: &Value, window: &mut Window, cx: &mut Context<Self>) {
-        let focused = self.debug.focus.session.as_deref();
-        let focused_is_running = self.debug.focused_session().is_none_or(|session| session.state(self.debug.focus.thread) != State::Stopped);
-        if focused.is_none() || focused == Some(session_id) || focused_is_running {
-            let target = self.debug.focus_target(Some(session_id), Some(thread_id));
-            // debugSession.ts: `preserveFocus` is `!debug.focusEditorOnBreak`.
-            let reveal = if self.setting("debug.focusEditorOnBreak") == json!(false) { Reveal::PreservingFocus } else { Reveal::TakingFocus };
-            self.set_debug_focus(target, reveal, window, cx);
-        }
-        let suppressed = self.debug.session(session_id).is_some_and(|session| session.options["suppressDebugView"] == true);
-        if reason == "breakpoint" && self.setting("debug.openDebug") == "openOnDebugBreak" && !suppressed {
-            self.show_debug_view(cx);
-        }
-        if self.setting("debug.focusWindowOnBreak") != false {
-            window.activate_window();
-        }
-    }
 
-    fn threads_continued(&mut self, session_id: &str, thread_id: Option<i64>, cx: &mut Context<Self>) {
-        let Some(session) = self.debug.session_mut(session_id) else { return };
-        session.continue_threads(thread_id);
-        self.debug_memory_session_changed(session_id, None);
-        if self.debug.focus.session.as_deref() == Some(session_id) && thread_id.is_none_or(|id| Some(id) == self.debug.focus.thread) {
-            self.debug.focus.frame = None;
-            self.close_exception_widget(cx);
-            self.debug.scopes.clear();
-            self.debug.children.clear();
-            self.send_stack_frame_focus();
-            self.update_debug_inline_values(cx);
-        }
-        cx.notify();
-    }
 
     /// debugService.ts `focusStackFrame`: the view model's focus, the frame's file opened at its line, the
     /// variables and watches of the frame, and `$acceptStackFrameFocus` for the host.
@@ -1180,12 +789,12 @@ impl Workbench {
 
     /// debugService.ts `startDebugging` as the host and the start commands call it: a launch configuration by
     /// name (or a compound), or a configuration object.
-    pub(crate) fn start_debugging(&mut self, folder: Option<PathBuf>, name_or_config: Value, options: Value, tasks: DebugTasks, window: &mut Window, cx: &mut Context<Self>) -> Reply {
+    pub(crate) fn start_debugging(&mut self, folder: Option<PathBuf>, name_or_config: Value, options: Value, window: &mut Window, cx: &mut Context<Self>) -> Reply {
         let (sender, receiver) = oneshot::channel();
         self.debug.initializing = true;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let result = start_debugging_flow(&this, cx, folder, name_or_config, options, tasks).await;
+            let result = start_debugging_flow(&this, cx, folder, name_or_config, options).await;
             let result = on_workbench(&this, cx, |workbench, _, cx| {
                 workbench.debug.initializing = false;
                 cx.notify();
@@ -1210,7 +819,6 @@ impl Workbench {
             None => self.debug.sessions.iter().map(|session| session.id.clone()).collect(),
         };
         if ids.is_empty() {
-            self.cancel_debug_tasks();
         }
         let (sender, receiver) = oneshot::channel();
         let stops: Vec<Reply> = ids.into_iter().map(|id| if disconnect { self.disconnect_session(id, false, if suspend { Debuggee::Suspend } else { Debuggee::Keep }, window, cx) } else { self.terminate_session(id, false, window, cx) }).collect();
@@ -1320,24 +928,6 @@ impl Workbench {
         receiver
     }
 
-    /// debugService.ts `restartSession`: an adapter with `supportsRestartRequest` gets `restart`; otherwise the
-    /// session ends and, 300 ms later, launches again with a new adapter, keeping its id and Debug Console.
-    /// `restart_data` (a `terminated` event's `restart`) disconnects instead of terminating and runs no tasks.
-    pub(super) fn restart_session(&mut self, session_id: String, restart_data: Option<Value>, window: &mut Window, cx: &mut Context<Self>) -> Reply {
-        let (sender, receiver) = oneshot::channel();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = match restart_flow(&this, cx, &session_id, restart_data).await {
-                Ok(()) => Ok(Value::Null),
-                Err(message) => {
-                    let _ = on_workbench(&this, cx, |workbench, _, _| workbench.notify_error(message.clone()));
-                    Err(error_value(&message))
-                }
-            };
-            let _ = sender.send(result);
-        })
-        .detach();
-        receiver
-    }
 
     /// debugUtils.ts `getExtensionHostDebugSession`: the session or its nearest parent that debugs an extension host.
     pub(super) fn extension_host_debug_session(&self, session_id: &str) -> Option<&Session> {
@@ -1351,80 +941,9 @@ impl Workbench {
         }
     }
 
-    /// debugSession.ts `restart`: the request goes to the parent of a child whose lifecycle it manages.
-    fn restart_request(&mut self, session_id: &str) -> Reply {
-        let Some(session) = self.debug.session(session_id) else { return ready(Value::Null) };
-        if session.options["lifecycleManagedByParent"] == true && let Some(parent) = session.parent.clone() {
-            return self.restart_request(&parent);
-        }
-        let arguments = session.configuration.clone();
-        self.dap_request(session_id, "restart", json!({ "arguments": arguments }))
-    }
 
-    /// debugService.ts `onAttachSession`: the extension host a session launched is up with its inspector on `port`, so
-    /// the session, active or ended, attaches to it on a new adapter (debugSession.ts `initialize` shuts the old one down).
-    pub(crate) fn attach_session(&mut self, session_id: &str, port: u16, window: &mut Window, cx: &mut Context<Self>) {
-        let session = match self.debug.sessions.iter().position(|session| session.id == session_id) {
-            Some(index) => {
-                drop(self.dap_request(session_id, "disconnect", json!({})));
-                let session = self.debug.sessions.remove(index);
-                self.host.send("ExtHostDebugService", "$stopDASession", vec![json!(session.handle)]);
-                session
-            }
-            None => {
-                let Some(index) = self.debug.inactive_sessions.iter().position(|session| session.id == session_id) else { return };
-                self.debug.inactive_sessions.remove(index)
-            }
-        };
-        let mut configuration = session.configuration;
-        configuration["request"] = json!("attach");
-        configuration["port"] = json!(port);
-        self.debug.next_handle += 1;
-        let mut attaching = Session::new(session.id, self.debug.next_handle, configuration, session.unresolved_configuration, session.folder_uri, session.options);
-        attaching.name = session.name;
-        attaching.parent = session.parent;
-        self.debug.sessions.push(attaching);
-        let session_id = session_id.to_owned();
-        cx.spawn_in(window, async move |this, cx| {
-            let Err((message, show_user)) = launch_or_attach(&this, cx, &session_id).await else { return };
-            let _ = on_workbench(&this, cx, |workbench, window, cx| {
-                drop(workbench.disconnect_session(session_id, false, Debuggee::Terminate, window, cx));
-                if show_user {
-                    workbench.notify_error(message);
-                }
-            });
-        })
-        .detach();
-        cx.notify();
-    }
 
-    /// debugSession.ts `initialize` for a restart: a connection still open is shut down, then the ended session
-    /// returns under its id with a new adapter handle.
-    fn relaunch_session(&mut self, session_id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(session) = self.debug.session(session_id) {
-            self.host.send("ExtHostDebugService", "$stopDASession", vec![json!(session.handle)]);
-            self.session_ended(session_id, window, cx);
-        }
-        let Some(index) = self.debug.inactive_sessions.iter().position(|session| session.id == session_id) else { return };
-        let ended = self.debug.inactive_sessions.remove(index);
-        self.debug.next_handle += 1;
-        let mut session = Session::new(ended.id, self.debug.next_handle, ended.configuration, ended.unresolved_configuration, ended.folder_uri, ended.options);
-        session.name = ended.name;
-        session.parent = ended.parent;
-        self.debug.sessions.push(session);
-        cx.notify();
-    }
 
-    /// The adapter of a handle exited or failed (`onDidExitAdapter`).
-    fn adapter_exited(&mut self, handle: u32, error: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = self.debug.session_by_handle(handle) else { return };
-        let (session_id, ending) = (session.id.clone(), session.terminated);
-        // A connection that closes after a disconnect is the end the session asked for, not a crash.
-        if let Some(error) = error.filter(|_| !ending) {
-            self.notify_error(crate::nls::localize_args("vs/workbench/contrib/debug/browser/debugService#debugAdapterCrash", "Debug adapter process has terminated unexpectedly ({0})", &[&error]));
-        }
-        self.session_ended(&session_id, window, cx);
-    }
 
     /// debugService.ts `onDidEndAdapter`: the session leaves the model, its requests fail, the focus moves on.
     pub(super) fn session_ended(&mut self, session_id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -1453,24 +972,13 @@ impl Workbench {
         self.debug.model.remove_exception_breakpoints_for_session(session_id);
         self.update_breakpoints_hint(cx);
         self.remove_run_to_cursor_breakpoint(cx);
-        let post_debug_task = session.configuration["postDebugTask"].clone();
         let folder = session.folder_uri.as_ref().and_then(crate::debug::configuration_folder);
         let (waiters, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.debug.end_waiters).into_iter().partition(|(id, _)| id == session_id);
         self.debug.end_waiters = others;
         let tell_waiters = |waiters: Vec<(String, oneshot::Sender<()>)>| waiters.into_iter().for_each(|(_, waiter)| {
             let _ = waiter.send(());
         });
-        match post_debug_task.is_null() {
-            true => tell_waiters(waiters),
-            false => cx
-                .spawn_in(window, async move |this, cx| {
-                    if let Err(message) = run_task(&this, cx, folder.as_deref(), &post_debug_task).await {
-                        let _ = on_workbench(&this, cx, |workbench, _, _| workbench.notify_error(message));
-                    }
-                    tell_waiters(waiters);
-                })
-                .detach(),
-        }
+        tell_waiters(waiters);
         if self.debug.focus.session.as_deref() == Some(session_id) {
             self.debug.focus = self.debug.focus_target(None, None);
             self.close_exception_widget(cx);
@@ -1563,23 +1071,6 @@ fn ready(value: Value) -> Reply {
     receiver
 }
 
-/// rawDebugSession.ts `launchVsCode`: each argument's `prefix` and `path` joined, the environment as
-/// `--extensionEnvironment`.
-fn launch_vs_code_args(arguments: &Value) -> Vec<String> {
-    let mut args = Vec::new();
-    for arg in arguments["args"].as_array().into_iter().flatten() {
-        let arg = format!("{}{}", arg["prefix"].as_str().unwrap_or_default(), arg["path"].as_str().unwrap_or_default());
-        // js-debug turns a folder or file argument into `--folder-uri` or `--file-uri`; as paths they open the same.
-        match arg.split_once('=') {
-            Some(("--folder-uri" | "--file-uri", path)) => args.push(path.to_owned()),
-            _ => args.push(arg),
-        }
-    }
-    if arguments["env"].is_object() {
-        args.push(format!("--extensionEnvironment={}", arguments["env"]));
-    }
-    args
-}
 
 /// The DAP `Source` of a breakpoint's resource: a file's path, else the URI string.
 pub(super) fn source_of_uri(uri: &Value) -> Value {
@@ -1604,11 +1095,6 @@ fn set_one_session_data(model: &mut DebugModel, session_id: &str, capabilities: 
     }
 }
 
-fn clear_one_session_data(model: &mut DebugModel, session_id: &str, id: &str) {
-    if let Some(found) = model.breakpoint_mut(id) {
-        found.set_session_data(session_id, None);
-    }
-}
 
 /// A watch or REPL evaluation: the result row, or the error message drawn as one.
 fn evaluation_result(name: String, result: Result<Value, String>) -> Variable {
@@ -1619,7 +1105,7 @@ fn evaluation_result(name: String, result: Result<Value, String>) -> Variable {
 }
 
 /// The start flow of debugService.ts `startDebugging` and `createSession`; `Err` rejects the start.
-async fn start_debugging_flow(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContext, folder: Option<PathBuf>, name_or_config: Value, options: Value, tasks: DebugTasks) -> Result<bool, String> {
+async fn start_debugging_flow(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContext, folder: Option<PathBuf>, name_or_config: Value, options: Value) -> Result<bool, String> {
     let activation = on_workbench(this, cx, |workbench, _, _| workbench.host.activate_by_event("onDebug"))?;
     let _ = activation.await;
     // debugService.ts `startDebugging`: `saveBeforeStart` defaults to `!options.parentSession`; the host passes `suppressSaveBeforeStart`.
@@ -1645,7 +1131,7 @@ async fn start_debugging_flow(this: &WeakEntity<Workbench>, cx: &mut AsyncWindow
         _ => None,
     };
     let launch_inputs = launch.map(|launch| launch.inputs).unwrap_or_default();
-    create_session(this, cx, folder, config, options, launch_inputs, tasks).await
+    create_session(this, cx, folder, config, options, launch_inputs).await
 }
 
 /// debugUtils.ts `saveAllBeforeDebugStart`: unless `debug.saveBeforeStart` (for the active editor's language) is
@@ -1677,9 +1163,6 @@ async fn start_compound(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContex
     let Some(names) = compound["configurations"].as_array() else {
         return Err(crate::nls::localize_key(Some("vs/workbench/contrib/debug/browser/debugService#compoundMustHaveConfigurations"), "Compound must have \"configurations\" attribute set in order to start multiple configurations.").into_owned());
     };
-    if !run_task_and_check_errors(this, cx, folder.as_deref(), &compound["preLaunchTask"]).await? {
-        return Ok(false);
-    }
     let mut all = true;
     for name in names {
         let name = name.as_str().or(name["name"].as_str()).unwrap_or_default();
@@ -1688,14 +1171,14 @@ async fn start_compound(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContex
             continue;
         }
         let Some(config) = launch.configuration(name) else { return Err(crate::nls::localize_args("vs/workbench/contrib/debug/browser/debugService#noConfigurationNameInWorkspace", "Could not find launch configuration '{0}' in the workspace.", &[name])) };
-        all &= Box::pin(create_session(this, cx, folder.clone(), Some(config), options.clone(), launch.inputs.clone(), DebugTasks::PreLaunch)).await?;
+        all &= Box::pin(create_session(this, cx, folder.clone(), Some(config), options.clone(), launch.inputs.clone())).await?;
     }
     Ok(all)
 }
 
 /// debugService.ts `createSession`: the type (guessed from the active editor without one), the providers'
 /// resolution, variables, then a new session; its errors are shown and answer false.
-async fn create_session(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContext, folder: Option<PathBuf>, config: Option<Value>, options: Value, inputs: Vec<Value>, tasks: DebugTasks) -> Result<bool, String> {
+async fn create_session(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContext, folder: Option<PathBuf>, config: Option<Value>, options: Value, inputs: Vec<Value>) -> Result<bool, String> {
     let mut config = config.unwrap_or_else(|| json!({}));
     if options["noDebug"] == true {
         config["noDebug"] = json!(true);
@@ -1714,7 +1197,7 @@ async fn create_session(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContex
     let folder_uri = folder.as_deref().map(exthost::scan::file_uri);
     let resolved = resolve_by_providers(this, cx, folder_uri.clone(), debug_type.clone().unwrap_or_default(), config).await?;
     let Some(resolved) = resolved.filter(|resolved| resolved["type"].is_string()) else { return Ok(false) };
-    match finish_session(this, cx, folder, folder_uri, resolved, unresolved, options, inputs, tasks).await {
+    match finish_session(this, cx, folder, folder_uri, resolved, unresolved, options, inputs).await {
         Ok(started) => Ok(started),
         Err(message) => {
             on_workbench(this, cx, |workbench, _, cx| {
@@ -1948,13 +1431,10 @@ async fn resolve_with_substituted_variables(this: &WeakEntity<Workbench>, cx: &m
 }
 /// The rest of `createSession` after the providers: variables, `resolveDebugConfigurationWithSubstitutedVariables`,
 /// the debugger check, then `doCreateSession` and `launchOrAttachToSession`.
-async fn finish_session(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContext, folder: Option<PathBuf>, folder_uri: Option<Value>, config: Value, unresolved: Value, options: Value, inputs: Vec<Value>, tasks: DebugTasks) -> Result<bool, String> {
+async fn finish_session(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContext, folder: Option<PathBuf>, folder_uri: Option<Value>, config: Value, unresolved: Value, options: Value, inputs: Vec<Value>) -> Result<bool, String> {
     let debug_type = config["type"].as_str().unwrap_or_default().to_owned();
     let registered = on_workbench(this, cx, |workbench, _, _| workbench.debug.adapter_types.contains(&debug_type))?;
     let Some(mut config) = substitute_variables(this, cx, &folder_uri, config, &inputs).await? else { return Ok(false) };
-    if !run_debug_tasks(this, cx, tasks, folder.as_deref(), &config).await? {
-        return Ok(false);
-    }
     let Some(resolved) = resolve_with_substituted_variables(this, cx, &folder_uri, config).await? else { return Ok(false) };
     config = resolved;
     let request = config["request"].as_str();
@@ -2025,114 +1505,6 @@ async fn finish_session(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContex
     }
 }
 
-async fn restart_flow(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContext, session_id: &str, restart_data: Option<Value>) -> Result<(), String> {
-    // debugSession.ts `saveBeforeRestart`: `options.saveBeforeRestart ?? !options.parentSession`.
-    let save_before_restart = on_workbench(this, cx, |workbench, _, _| {
-        let session = workbench.debug.session(session_id)?;
-        Some(session.options["suppressSaveBeforeStart"].as_bool().map_or(session.parent.is_none(), |suppress| !suppress))
-    })?;
-    if save_before_restart == Some(true) {
-        save_all_before_debug_start(this, cx).await?;
-    }
-    on_workbench(this, cx, |workbench, _, _| {
-        for breakpoint in &mut workbench.debug.model.breakpoints {
-            breakpoint.sessions_did_trigger.retain(|id| id != session_id);
-        }
-    })?;
-    let tasks = if restart_data.is_some() { DebugTasks::None } else { DebugTasks::Restart };
-    let task_folder = on_workbench(this, cx, |workbench, _, _| workbench.debug.session(session_id)?.folder_uri.as_ref().and_then(crate::debug::configuration_folder))?;
-    // An extension host session reloads its development window instead.
-    let extension_host = on_workbench(this, cx, |workbench, _, _| Some((workbench.extension_host_debug_session(session_id)?.id.clone(), workbench.debug.session(session_id)?.configuration.clone())))?;
-    if let Some((extension_session_id, configuration)) = extension_host {
-        if run_debug_tasks(this, cx, tasks, task_folder.as_deref(), &configuration).await? {
-            on_workbench(this, cx, |_, _, cx| super::host::run_in_extension_development_host(&extension_session_id, "workbench.action.reloadWindow", cx))?;
-        }
-        return Ok(());
-    }
-    let found = on_workbench(this, cx, |workbench, _, _| {
-        let session = workbench.debug.session(session_id)?;
-        Some((session.folder_uri.clone(), session.configuration.clone(), session.unresolved_configuration.clone(), session.capabilities["supportsRestartRequest"] == true))
-    })?;
-    let Some((folder_uri, configuration, unresolved_before, supports_restart)) = found else { return Ok(()) };
-    let launch = match folder_uri.as_ref().and_then(crate::debug::configuration_folder) {
-        Some(folder) => Some(on_workbench(this, cx, |workbench, _, _| workbench.folder_launch(&folder))?),
-        None => None,
-    };
-    // launch.json changed since the start: its configuration is resolved again, else the one in memory stays.
-    let mut resolved = Some(configuration.clone());
-    let name = configuration["name"].as_str().unwrap_or_default();
-    if let Some(launch) = &launch
-        && let Some(mut unresolved) = launch.configuration(name).filter(|unresolved| *unresolved != unresolved_before)
-    {
-        if let Some(no_debug) = configuration.get("noDebug") {
-            unresolved["noDebug"] = no_debug.clone();
-        }
-        let debug_type = unresolved["type"].as_str().unwrap_or_default().to_owned();
-        resolved = match resolve_by_providers(this, cx, folder_uri.clone(), debug_type, unresolved.clone()).await? {
-            Some(by_providers) => match substitute_variables(this, cx, &folder_uri, by_providers, &launch.inputs).await? {
-                Some(substituted) => resolve_with_substituted_variables(this, cx, &folder_uri, substituted).await?,
-                None => None,
-            },
-            None => None,
-        };
-        if let Some(resolved) = &resolved {
-            on_workbench(this, cx, |workbench, _, _| {
-                if let Some(session) = workbench.debug.session_mut(session_id) {
-                    session.configuration = resolved.clone();
-                    session.unresolved_configuration = unresolved;
-                }
-            })?;
-        }
-    }
-    let configuration = on_workbench(this, cx, |workbench, _, _| {
-        let session = workbench.debug.session_mut(session_id)?;
-        match &restart_data {
-            Some(restart_data) => session.configuration["__restart"] = restart_data.clone(),
-            None => drop(session.configuration.as_object_mut().and_then(|configuration| configuration.remove("__restart"))),
-        }
-        Some(session.configuration.clone())
-    })?;
-    let Some(configuration) = configuration else { return Ok(()) };
-    if supports_restart {
-        if run_debug_tasks(this, cx, tasks, task_folder.as_deref(), &configuration).await? {
-            let reply = on_workbench(this, cx, |workbench, _, _| workbench.restart_request(session_id))?;
-            answer(reply).await?;
-        }
-        return Ok(());
-    }
-    let should_focus = on_workbench(this, cx, |workbench, _, _| workbench.debug.focus.session.as_deref() == Some(session_id))?;
-    // #55064: an automatic restart disconnects, a restart by the user terminates.
-    let stop = on_workbench(this, cx, |workbench, window, cx| match restart_data {
-        Some(_) => workbench.disconnect_session(session_id.to_owned(), true, Debuggee::Keep, window, cx),
-        None => workbench.terminate_session(session_id.to_owned(), true, window, cx),
-    })?;
-    let _ = stop.await;
-    cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
-    if !run_debug_tasks(this, cx, tasks, task_folder.as_deref(), &configuration).await? || resolved.is_none() {
-        return Ok(());
-    }
-    on_workbench(this, cx, |workbench, window, cx| workbench.relaunch_session(session_id, window, cx))?;
-    if let Err((message, show_user)) = launch_or_attach(this, cx, session_id).await {
-        return on_workbench(this, cx, |workbench, window, cx| {
-            drop(workbench.disconnect_session(session_id.to_owned(), false, Debuggee::Terminate, window, cx));
-            if show_user {
-                workbench.notify_error(message);
-            }
-        });
-    }
-    on_workbench(this, cx, |workbench, window, cx| {
-        workbench.update_debug_status();
-        if let Some(session) = workbench.debug.session(session_id) {
-            let dto = workbench.debug.session_dto(session);
-            workbench.host.send("ExtHostDebugService", "$acceptDebugSessionStarted", vec![dto]);
-        }
-        if should_focus || workbench.debug.focus.session.is_none() {
-            let focus = workbench.debug.focus_target(Some(session_id), None);
-            workbench.set_debug_focus(focus, Reveal::No, window, cx);
-        }
-        cx.notify();
-    })
-}
 
 /// debugSession.ts `initialize` and `launchOrAttach`; the error and whether to show it (`showUser`).
 async fn launch_or_attach(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContext, session_id: &str) -> Result<(), (String, bool)> {
@@ -2262,7 +1634,7 @@ mod tests {
         let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, crate::languages::Languages::new(&[]), settings, crate::host_sync::HostSync::new(sender), cx));
         workbench.update_in(cx, |workbench, window, cx| {
             let config = json!({ "type": "mono", "request": "attach", "name": "Attach" });
-            drop(workbench.start_debugging(None, config, json!({}), DebugTasks::PreLaunch, window, cx));
+            drop(workbench.start_debugging(None, config, json!({}), window, cx));
         });
         for _ in 0..5 {
             cx.run_until_parked();

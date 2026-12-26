@@ -244,186 +244,11 @@ impl ScmView {
 }
 
 impl Workbench {
-    pub(in crate::workbench) fn register_scm_commands(&mut self) {
-        self.commands.register("workbench.view.scm", |workbench, _, window, cx| {
-            workbench.show_view_container(super::view_locations::SCM_CONTAINER, cx);
-            workbench.focus_scm_input(window, cx);
-            cx.notify();
-            Outcome::done()
-        });
-        self.commands.register("scm.acceptInput", |workbench, _, window, cx| workbench.accept_scm_input(window, cx));
-        self.commands.register("scm.clearInput", |workbench, _, window, cx| {
-            workbench.edit_scm_input(|input| input.set_value(String::new()), window, cx);
-            Outcome::done()
-        });
-        self.commands.register("scm.clearValidation", |workbench, _, _, cx| {
-            if let Some(provider) = workbench.focused_scm_provider_mut() {
-                provider.input.validation = None;
-            }
-            cx.notify();
-            Outcome::done()
-        });
-    }
 
-    /// One `MainThreadSCM` request.
-    pub(crate) fn handle_scm_request(&mut self, method: &str, args: &[Value], window: &mut Window, cx: &mut Context<Self>) -> Outcome {
-        self.record_scm_input_value(method, args);
-        if method == "$onDidChangeHistoryProviderHistoryItemRefs" {
-            if let (Some(handle), Some(changes)) = (args.first().and_then(Value::as_u64), args.get(1)) {
-                self.scm_history_item_refs_changed(handle, changes["silent"] == true, cx);
-            }
-            return Outcome::done();
-        }
-        if method == "$onDidChangeArtifacts" {
-            if let Some(handle) = args.first().and_then(Value::as_u64) {
-                self.refresh_scm_artifacts(handle, cx);
-            }
-            return Outcome::done();
-        }
-        let change = self.scm.model.apply(method, args);
-        if method == "$onDidChangeHistoryProviderCurrentHistoryItemRefs"
-            && let Some(handle) = args.first().and_then(Value::as_u64)
-        {
-            self.refresh_scm_artifacts(handle, cx);
-        }
-        // `artifactProvider` read by the view's repository autorun.
-        if method == "$updateSourceControl"
-            && let Some(handle) = args.first().and_then(Value::as_u64)
-        {
-            self.load_expanded_scm_artifacts(handle, cx);
-        }
-        let quick_diff_changed = matches!(method, "$registerSourceControl" | "$unregisterSourceControl" | "$spliceResourceStates")
-            || (method == "$updateSourceControl"
-                && args.get(1).and_then(Value::as_object).is_some_and(|features| {
-                    ["hasQuickDiffProvider", "hasSecondaryQuickDiffProvider", "quickDiffLabel", "secondaryQuickDiffLabel"]
-                        .iter()
-                        .any(|key| features.contains_key(*key))
-                }));
-        if quick_diff_changed {
-            self.quick_diffs.generation += 1;
-        }
-        match change {
-            ScmChange::None => return Outcome::done(),
-            ScmChange::Registered(handle) => self.scm_registered(handle, args.get(6).cloned().unwrap_or(Value::Null), cx),
-            ScmChange::Changed => {}
-        }
-        if method == "$spliceResourceStates" {
-            self.scm_group_resources_changed(cx);
-        }
-        let handle = args.first().and_then(Value::as_u64);
-        if method == "$setInputBoxValue"
-            && let Some(handle) = handle
-        {
-            let value = self.scm.model.provider(handle).map(|provider| provider.input.value.clone()).unwrap_or_default();
-            self.sync_scm_input_model(handle, &value, cx);
-            if self.focused_scm_provider().map(|provider| provider.handle) == Some(handle) {
-                self.scm.input.set_value(value);
-            }
-        }
-        if method == "$unregisterSourceControl"
-            && let Some(handle) = handle
-            && let Some((scheme, path)) = self.scm.input_models.remove(&handle)
-            && let Some(index) = self.editors.models.iter().position(|model| model.document().is(&scheme, &path))
-        {
-            self.editors.models.remove(index);
-            self.send_host_changes();
-        }
-        if method == "$unregisterSourceControl"
-            && let Some(handle) = handle
-        {
-            self.scm.preview_scroll_tops.borrow_mut().remove(&handle);
-            self.remove_scm_repository_view(handle, cx);
-        }
-        self.load_scm_input();
-        self.refresh_scm_status_entries();
-        let _ = window;
-        cx.notify();
-        Outcome::done()
-    }
 
-    /// `$registerSourceControl`: the input box's text model (`createModelReference` of `inputBoxDocumentUri`, which
-    /// the host then sees as a document) and the selection the host hears of for the first repository.
-    fn scm_registered(&mut self, handle: u64, input_uri: Value, cx: &mut Context<Self>) {
-        self.eventually_finish_scm_loading(cx);
-        if let Ok((scheme, path)) = uri_parts(&input_uri) {
-            let document = TextDocument::from_text(scheme, &path, "", "utf8".into(), Some("scminput"), &self.languages, &self.settings.lock().unwrap());
-            self.editors.open_model(document);
-            self.scm.input_models.insert(handle, (scheme.to_string(), path));
-            self.send_host_changes();
-        }
-        self.add_scm_repository_view(handle, cx);
-        self.restore_scm_input(handle, cx);
-        self.load_expanded_scm_artifacts(handle, cx);
-    }
 
-    /// scmViewService.ts `onDidAddRepository`: a repository registered, focused when nothing is.
-    fn add_scm_repository_view(&mut self, handle: u64, cx: &mut Context<Self>) {
-        self.eventually_finish_scm_loading(cx);
-        let focus = self.show_added_scm_repository(handle);
-        self.sync_scm_tree_selection();
-        self.sync_scm_repository_menus();
-        if focus && self.focused_scm_provider().is_none() {
-            self.focus_scm_repository(Some(handle));
-        }
-    }
 
-    /// scmViewService.ts `onDidRemoveRepository`: a repository unregistered. With none left shown the first
-    /// repository shows, and the first shown repository takes the removed one's focus.
-    fn remove_scm_repository_view(&mut self, handle: u64, cx: &mut Context<Self>) {
-        self.eventually_finish_scm_loading(cx);
-        self.scm.visible.retain(|visible| *visible != handle);
-        if self.visible_scm_providers().is_empty() {
-            self.scm.visible.extend(self.scm_repositories().first().map(|provider| provider.handle));
-        }
-        self.sync_scm_tree_selection();
-        self.sync_scm_repository_menus();
-        if self.scm.focused == Some(handle) {
-            self.scm.focused = None;
-            self.focus_scm_repository(self.visible_scm_providers().first().map(|provider| provider.handle));
-        }
-    }
 
-    /// scmViewService.ts `onDidAddRepository`: until repositories finish loading, `previousState` picks the shown ones:
-    /// a repository it lacks shows them all, the first one it showed replaces those shown so far, and once one it
-    /// showed came, one it hid stays hidden. After that, one found later (a submodule) that it hid stays hidden too.
-    /// Else it shows in `multiple` selection mode or as the first shown one. False when the focus stays as it is.
-    fn show_added_scm_repository(&mut self, handle: u64) -> bool {
-        let single = self.scm_single_selection();
-        let key = self.scm.model.provider(handle).map(scm_provider_storage_key);
-        if let Some(previous) = self.scm.previous_state.as_ref().filter(|_| self.scm.finished_loading && self.scm.did_select_repository && !self.scm.visible.is_empty()) {
-            let index = previous.all.iter().position(|stored| Some(stored) == key.as_ref());
-            if index.is_some_and(|index| !previous.visible.contains(&(index as i64))) {
-                return false;
-            }
-        }
-        if let Some(previous) = self.scm.previous_state.as_ref().filter(|_| !self.scm.finished_loading) {
-            match previous.all.iter().position(|stored| Some(stored) == key.as_ref()) {
-                None => {
-                    if !single || self.scm.visible.is_empty() {
-                        self.scm.visible = self.scm_repositories().iter().map(|provider| provider.handle).collect();
-                    }
-                    self.scm.did_select_repository = false;
-                    return false;
-                }
-                Some(index) if !previous.visible.contains(&(index as i64)) => {
-                    if self.scm.did_select_repository {
-                        return false;
-                    }
-                }
-                Some(_) => {
-                    if !self.scm.did_select_repository {
-                        self.scm.visible.clear();
-                        self.scm.focused = None;
-                        self.scm.did_select_repository = true;
-                    }
-                }
-            }
-        }
-        if !single || self.scm.visible.is_empty() {
-            self.scm.visible.push(handle);
-        }
-        true
-    }
 
     /// `onWillSaveState`, once repositories finished loading: every repository and the shown ones by their index.
     pub(super) fn store_scm_view_state(&mut self) {
@@ -496,23 +321,6 @@ impl Workbench {
         }
     }
 
-    /// scmViewService.ts `eventuallyFinishLoading` (`@debounce(5000)`): `didFinishLoadingRepositories` turns true 5 s
-    /// after the last repository came or went, and the Repositories view then expands a lone repository.
-    fn eventually_finish_scm_loading(&mut self, cx: &mut Context<Self>) {
-        if self.scm.finished_loading {
-            return;
-        }
-        self.scm.finish_loading = Some(cx.spawn(async move |workbench, cx| {
-            cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
-            let _ = workbench.update(cx, |workbench, cx| {
-                workbench.scm.finished_loading = true;
-                if !workbench.scm.repositories.has_view_state {
-                    workbench.expand_lone_scm_repository(cx);
-                }
-                cx.notify();
-            });
-        }));
-    }
 
     /// scmViewService.ts `repositories`: every repository, in the sort key's order.
     pub(in crate::workbench) fn scm_repositories(&self) -> Vec<&Provider> {
@@ -624,9 +432,6 @@ impl Workbench {
         self.scm.focused.and_then(|handle| self.scm.model.provider(handle))
     }
 
-    fn focused_scm_provider_mut(&mut self) -> Option<&mut Provider> {
-        self.scm.focused.and_then(|handle| self.scm.model.provider_mut(handle))
-    }
 
     /// scmViewService.ts `activeRepository`: the repository of the active editor or the focused one, whichever
     /// changed last.
@@ -862,10 +667,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The input boxes' text models, which live as long as their source control.
-    pub(super) fn scm_input_models(&self) -> Vec<(String, std::path::PathBuf)> {
-        self.scm.input_models.values().cloned().collect()
-    }
 
     /// The text model of the input box shown, whose indentation its snippets take.
     pub(super) fn shown_scm_input_model(&self) -> Option<&crate::editor::OpenEditor> {
@@ -881,11 +682,6 @@ impl Workbench {
         self.replace_model_text(&scheme, &path, value.to_string(), true, cx);
     }
 
-    /// `scm.acceptInput`: the provider's `acceptInputCommand` with its arguments.
-    fn accept_scm_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
-        let Some(command) = self.focused_scm_provider().and_then(|provider| provider.accept_input_command.clone()) else { return Outcome::done() };
-        self.run_dto_command(&command, window, cx)
-    }
 
     /// Runs an `ICommandDto` (`{ id, arguments }`).
     fn run_dto_command(&mut self, command: &Value, window: &mut Window, cx: &mut Context<Self>) -> Outcome {

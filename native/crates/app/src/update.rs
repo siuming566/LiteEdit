@@ -6,7 +6,6 @@
 //! ("Update feed").
 
 pub mod install;
-pub mod unattended_restart;
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -237,9 +236,6 @@ pub fn service(cx: &mut App) -> Entity<UpdateService> {
 }
 
 impl UpdateService {
-    pub fn state(&self) -> &State {
-        &self.state
-    }
 
     fn set_state(&mut self, state: State, cx: &mut Context<Self>) {
         if self.state.type_name() != state.type_name() {
@@ -468,26 +464,12 @@ impl UpdateService {
         true
     }
 
-    /// `quitAndInstall`'s first step: Ready becomes Restarting; the caller quits the windows, and on a veto puts
-    /// Ready back with `cancel_restart`. The helper starts when the app quits.
-    pub fn begin_restart(&mut self, cx: &mut Context<Self>) -> bool {
-        let State::Ready { update, app } = &self.state else { return false };
-        let state = State::Restarting { update: update.clone(), app: app.clone() };
-        self.set_state(state, cx);
-        true
-    }
 
     #[cfg(all(test, target_os = "macos"))]
     pub(crate) fn set_state_for_tests(&mut self, state: State, cx: &mut Context<Self>) {
         self.set_state(state, cx);
     }
 
-    pub fn cancel_restart(&mut self, cx: &mut Context<Self>) {
-        if let State::Restarting { update, app } = &self.state {
-            let state = State::Ready { update: update.clone(), app: app.clone() };
-            self.set_state(state, cx);
-        }
-    }
 
     /// Squirrel installs a downloaded update when the app quits; Restart to Update also relaunches it. On Windows only
     /// Restart to Update runs the setup.

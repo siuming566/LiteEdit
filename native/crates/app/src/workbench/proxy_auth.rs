@@ -15,8 +15,6 @@ use super::Workbench;
 use super::dialog_view::{CustomDialog, DialogButton, DialogInput, DialogResult};
 use crate::commands::Outcome;
 
-/// window.ts: the Remember checkbox's last state, in StorageScope.APPLICATION.
-const REMEMBER_CREDENTIALS_KEY: &str = "window.rememberProxyCredentials";
 
 /// `ProxyAuthService`'s memory between requests, per auth info hash.
 #[derive(Default)]
@@ -53,212 +51,16 @@ pub enum Resolution {
 }
 
 impl Workbench {
-    /// `$loadCertificates`: read off the UI thread, answered when `security` is done.
-    pub(crate) fn load_certificates(&self, cx: &mut gpui::Context<Self>) -> Outcome {
-        let (sender, receiver) = futures::channel::oneshot::channel();
-        cx.background_executor()
-            .spawn(async move {
-                let _ = sender.send(Ok(json!(read_mac_ca_certificates())));
-            })
-            .detach();
-        Outcome::Pending(receiver)
-    }
 
-    /// `$resolveProxy(url)`: off the UI thread, as the system settings may name a PAC script to fetch and run.
-    pub(crate) fn resolve_proxy(&self, url: &Value, cx: &mut gpui::Context<Self>) -> Outcome {
-        let url = url.as_str().unwrap_or_default().to_owned();
-        let (sender, receiver) = futures::channel::oneshot::channel();
-        cx.background_executor()
-            .spawn(async move {
-                let _ = sender.send(Ok(json!(exthost::request::resolve_proxy(&url))));
-            })
-            .detach();
-        Outcome::Pending(receiver)
-    }
 
-    /// `$lookupKerberosAuthorization(url)`, with requestService.ts `getConfigValue`'s user or default principal.
-    pub(crate) fn lookup_kerberos_authorization(&self, url: &Value, cx: &mut gpui::Context<Self>) -> Outcome {
-        let url = url.as_str().unwrap_or_default().to_owned();
-        let inspected = self.settings.lock().unwrap().configuration.inspect("http.proxyKerberosServicePrincipal", &Default::default());
-        let spn = inspected.user_local.value.or(inspected.default_value).and_then(|spn| spn.as_str().map(str::to_owned));
-        let (sender, receiver) = futures::channel::oneshot::channel();
-        cx.background_executor()
-            .spawn(async move {
-                let _ = sender.send(Ok(json!(exthost::request::kerberos_authorization(&url, spn.as_deref()))));
-            })
-            .detach();
-        Outcome::Pending(receiver)
-    }
 
-    /// `$lookupAuthorization(authInfo)`.
-    pub(crate) fn lookup_authorization(&mut self, auth_info: &Value, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
-        if auth_info["isProxy"] != true {
-            return Outcome::Ready(Ok(Value::Null));
-        }
-        // `hash({ scheme, host, port })`: any stable key of the three serves.
-        let key = json!([auth_info["scheme"], auth_info["host"], auth_info["port"]]).to_string();
-        let (sender, receiver) = oneshot::channel();
-        if let Some(waiting) = self.proxy_auth.pending.get_mut(&key) {
-            waiting.push(sender);
-            return Outcome::Pending(receiver);
-        }
-        let proxy = self.setting("http.proxy").as_str().unwrap_or_default().trim().to_owned();
-        let output = &self.output;
-        let mut stored = || stored_credentials::read(&key).unwrap_or_else(|error| {
-            output.log_window(5, &format!("auth#doResolveProxyCredentials (proxy) - {error}"));
-            None
-        });
-        match resolve_proxy_credentials(&mut self.proxy_auth, auth_info, &key, self.skip_dialogs, &proxy, &|name| std::env::var(name).ok(), &mut stored) {
-            Resolution::Answer(credentials) => Outcome::Ready(Ok(credentials_value(credentials.as_ref()))),
-            Resolution::AskUser { stored } => {
-                self.proxy_auth.pending.insert(key.clone(), vec![sender]);
-                self.proxy_auth.logins.push_back(Login { auth_info: auth_info.clone(), key, stored });
-                if self.proxy_auth.logins.len() == 1 {
-                    self.show_proxy_login(window, cx);
-                }
-                Outcome::Pending(receiver)
-            }
-        }
-    }
 
-    /// `showProxyCredentialsDialog` for the first waiting login, with window.ts's `vscode:openProxyAuthenticationDialog`
-    /// handler; a login cancelled before answers without a dialog.
-    fn show_proxy_login(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        while let Some(login) = self.proxy_auth.logins.front() {
-            if !self.proxy_auth.cancelled.contains(&login.key) {
-                break;
-            }
-            let key = login.key.clone();
-            self.proxy_auth.logins.pop_front();
-            self.answer_proxy_login(&key, None);
-        }
-        let Some(login) = self.proxy_auth.logins.front() else { return };
-        let shown = self.proxy_auth.session.get(&login.key).or(login.stored.as_ref());
-        let username = shown.map(|credentials| credentials.username.clone()).unwrap_or_default();
-        let password = shown.map(|credentials| credentials.password.clone()).unwrap_or_default();
-        let text = |value: &Value| value.as_str().map_or_else(|| value.to_string(), str::to_owned);
-        let address = format!("{}:{}", text(&login.auth_info["host"]), text(&login.auth_info["port"]));
-        let detail = crate::nls::localize_args("vs/workbench/electron-browser/window#proxyDetail", "The proxy {0} requires a username and password.", &[&address]);
-        let remember = self.application_storage.lock().unwrap().get(REMEMBER_CREDENTIALS_KEY) == Some("true");
-        let dialog = CustomDialog {
-            icon: "warning",
-            message: crate::nls::localize_key(Some("vs/workbench/electron-browser/window#proxyAuthRequired"), "Proxy Authentication Required").into_owned(),
-            detail: Some(detail),
-            details: Vec::new(),
-            inputs: vec![
-                DialogInput { placeholder: crate::nls::localize_key(Some("vs/workbench/electron-browser/window#username"), "Username").into_owned(), password: false, value: username },
-                DialogInput { placeholder: crate::nls::localize_key(Some("vs/workbench/electron-browser/window#password"), "Password").into_owned(), password: true, value: password },
-            ],
-            checkbox: Some(crate::nls::localize_key(Some("vs/workbench/electron-browser/window#rememberCredentials"), "Remember my credentials").into_owned()),
-            checkbox_checked: remember,
-            buttons: [
-                crate::nls::localize_key(Some("vs/workbench/electron-browser/window#loginButton"), "&&Log In"),
-                crate::nls::localize_key(Some("vs/platform/dialogs/common/dialogs#cancelButton"), "Cancel"),
-            ]
-            .map(|label| DialogButton { label: label.into_owned(), detail: None })
-            .into(),
-            cancel: Some(1),
-        };
-        let answer = self.show_input_dialog(dialog, window, cx);
-        cx.spawn_in(window, async move |workbench, cx| {
-            let result = answer.await.ok();
-            let _ = workbench.update_in(cx, |workbench, window, cx| workbench.end_proxy_login(result, window, cx));
-        })
-        .detach();
-    }
 
-    /// The dialog's reply: window.ts keeps the Remember state, auth.ts stores or forgets the credentials, keeps them
-    /// for the session, and a cancel marks the login cancelled.
-    fn end_proxy_login(&mut self, result: Option<DialogResult>, window: &mut Window, cx: &mut Context<Self>) {
-        let login = self.proxy_auth.logins.pop_front().expect("the shown login");
-        let confirmed = result.filter(|result| result.button == 0 && result.values.len() == 2);
-        let credentials = confirmed.map(|result| {
-            let mut storage = self.application_storage.lock().unwrap();
-            match result.checkbox_checked {
-                true => storage.set(REMEMBER_CREDENTIALS_KEY, "true".into()),
-                false => storage.delete(REMEMBER_CREDENTIALS_KEY),
-            }
-            drop(storage);
-            let [username, password] = <[String; 2]>::try_from(result.values).expect("two inputs");
-            let credentials = Credentials { username, password };
-            let stored = match result.checkbox_checked {
-                true => stored_credentials::write(&login.key, &credentials),
-                false => stored_credentials::delete(&login.key),
-            };
-            if let Err(error) = stored {
-                self.output.log_window(5, &format!("auth#doResolveProxyCredentials (proxy) - {error}"));
-            }
-            credentials
-        });
-        match &credentials {
-            Some(credentials) => self.proxy_auth.session.insert(login.key.clone(), credentials.clone()),
-            None => {
-                self.proxy_auth.cancelled.insert(login.key.clone());
-                self.proxy_auth.session.remove(&login.key)
-            }
-        };
-        self.answer_proxy_login(&login.key, credentials.as_ref());
-        self.show_proxy_login(window, cx);
-    }
 
-    fn answer_proxy_login(&mut self, key: &str, credentials: Option<&Credentials>) {
-        for sender in self.proxy_auth.pending.remove(key).unwrap_or_default() {
-            let _ = sender.send(Ok(credentials_value(credentials)));
-        }
-    }
 }
 
-fn credentials_value(credentials: Option<&Credentials>) -> Value {
-    credentials.map_or(Value::Null, |credentials| json!({ "username": credentials.username, "password": credentials.password }))
-}
 
-/// `doResolveProxyCredentials`: extension tests read the credentials from the realm; otherwise the credentials of
-/// `http.proxy` or the proxy environment variables until the proxy rejects them, then those of the session, then the
-/// stored ones, each only on a first attempt; else the login dialog asks.
-pub fn resolve_proxy_credentials(state: &mut ProxyAuth, auth_info: &Value, key: &str, extension_tests: bool, proxy_setting: &str, env: &dyn Fn(&str) -> Option<String>, stored: &mut dyn FnMut() -> Option<Credentials>) -> Resolution {
-    if extension_tests {
-        return Resolution::Answer(realm_credentials(auth_info));
-    }
-    let mut attempt = auth_info["attempt"].as_u64().unwrap_or(1);
-    if let Some(configured) = configured_proxy_credentials(proxy_setting, env) {
-        let credentials_key = json!([configured.username, configured.password]).to_string();
-        match state.configured.get_mut(key) {
-            Some((last, rejected)) if *last == credentials_key => {
-                if !*rejected {
-                    if attempt == 1 {
-                        return Resolution::Answer(Some(configured));
-                    }
-                    *rejected = true;
-                    attempt = 1;
-                }
-            }
-            _ => {
-                state.configured.insert(key.to_owned(), (credentials_key, false));
-                return Resolution::Answer(Some(configured));
-            }
-        }
-    }
-    if attempt == 1
-        && let Some(session) = state.session.get(key)
-    {
-        return Resolution::Answer(Some(session.clone()));
-    }
-    let stored = stored();
-    if attempt == 1
-        && let Some(stored) = &stored
-    {
-        state.session.insert(key.to_owned(), stored.clone());
-        return Resolution::Answer(Some(stored.clone()));
-    }
-    Resolution::AskUser { stored }
-}
 
-/// The extension tests' proxy puts the credentials in the realm, base64 JSON.
-fn realm_credentials(auth_info: &Value) -> Option<Credentials> {
-    let realm = base64::engine::general_purpose::STANDARD.decode(auth_info["realm"].as_str()?).ok()?;
-    let realm = String::from_utf8(realm).ok().filter(|realm| realm.starts_with('{'))?;
-    serde_json::from_str(&realm).ok()
-}
 
 /// auth.ts's `proxy-credentials://<hash>` entries, encrypted with safeStorage in application storage upstream: Keychain
 /// items here, as the secret storage keeps its secrets (port/notes.md).
@@ -304,115 +106,16 @@ mod stored_credentials {
         static STORED: RefCell<HashMap<String, Credentials>> = RefCell::default();
     }
 
-    pub fn read(key: &str) -> Result<Option<Credentials>, String> {
-        Ok(STORED.with_borrow(|stored| stored.get(key).cloned()))
-    }
 
-    pub fn write(key: &str, credentials: &Credentials) -> Result<(), String> {
-        STORED.with_borrow_mut(|stored| stored.insert(key.to_owned(), credentials.clone()));
-        Ok(())
-    }
 
-    pub fn delete(key: &str) -> Result<(), String> {
-        STORED.with_borrow_mut(|stored| stored.remove(key));
-        Ok(())
-    }
 }
 
-/// `readConfiguredProxyCredentials`: the user info of `http.proxy`, else of the https or http proxy variable.
-fn configured_proxy_credentials(proxy_setting: &str, env: &dyn Fn(&str) -> Option<String>) -> Option<Credentials> {
-    let proxy = match proxy_setting.is_empty() {
-        false => proxy_setting.to_owned(),
-        true => ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY"].iter().find_map(|key| env(key).filter(|value| !value.is_empty())).unwrap_or_default().trim().to_owned(),
-    };
-    let authority = proxy.split_once("://").map_or(proxy.as_str(), |(_, rest)| rest);
-    let authority = authority.split(['/', '?', '#']).next().unwrap_or_default();
-    let (userinfo, _) = authority.split_once('@')?;
-    Some(match userinfo.split_once(':') {
-        Some((username, password)) => Credentials { username: username.into(), password: password.into() },
-        None => Credentials { username: userinfo.into(), password: String::new() },
-    })
-}
 
-/// @vscode/proxy-agent `loadSystemCertificates` without `http.systemCertificatesNode`, the only case the extension
-/// host asks the window (proxyResolver.ts `loadAdditionalCertificates`): `readMacCaCertificates`, then
-/// `filterExpiredCertificates`.
-fn read_mac_ca_certificates() -> Vec<String> {
-    let Ok(output) = std::process::Command::new("/usr/bin/security").args(["find-certificate", "-a", "-p"]).output() else { return Vec::new() };
-    unexpired_certificates(&String::from_utf8_lossy(&output.stdout), chrono::Utc::now().naive_utc())
-}
 
-fn unexpired_certificates(dump: &str, now: chrono::NaiveDateTime) -> Vec<String> {
-    split_pem_certificates(dump).into_iter().filter(|pem| is_unexpired(pem, now)).collect()
-}
 
-/// `filterExpiredCertificates`: a certificate that does not parse is dropped; one whose `validTo` does not parse as a
-/// date is kept.
-fn is_unexpired(pem: &str, now: chrono::NaiveDateTime) -> bool {
-    let body: String = pem.lines().filter(|line| !line.starts_with("-----")).collect();
-    let Ok(der) = base64::engine::general_purpose::STANDARD.decode(body.trim()) else { return false };
-    let Some((tag, not_after)) = certificate_not_after(&der) else { return false };
-    let text = String::from_utf8_lossy(not_after);
-    let text = match tag {
-        // UTCTime: years 50 to 99 are 19xx (RFC 5280 4.1.2.5.1).
-        0x17 if text.len() >= 2 => format!("{}{text}", if text[..2] >= *"50" { "19" } else { "20" }),
-        _ => text.into_owned(),
-    };
-    chrono::NaiveDateTime::parse_from_str(&text, "%Y%m%d%H%M%SZ").map_or(true, |valid_to| valid_to > now)
-}
 
-/// The `notAfter` time of a DER certificate, with its tag: Certificate > TBSCertificate > [version], serialNumber,
-/// signature, issuer, validity.
-fn certificate_not_after(der: &[u8]) -> Option<(u8, &[u8])> {
-    let (_, certificate, _) = der_element(der)?;
-    let (_, mut tbs, _) = der_element(certificate)?;
-    let (tag, _, rest) = der_element(tbs)?;
-    if tag == 0xA0 {
-        tbs = rest;
-    }
-    for _ in 0..3 {
-        tbs = der_element(tbs)?.2;
-    }
-    let (_, validity, _) = der_element(tbs)?;
-    let (_, _, after_not_before) = der_element(validity)?;
-    let (tag, not_after, _) = der_element(after_not_before)?;
-    Some((tag, not_after))
-}
 
-/// One DER element: its tag, its content and the bytes after it.
-fn der_element(bytes: &[u8]) -> Option<(u8, &[u8], &[u8])> {
-    let (&tag, rest) = bytes.split_first()?;
-    let (&first, mut rest) = rest.split_first()?;
-    let length = if first < 0x80 {
-        first as usize
-    } else {
-        let count = (first & 0x7F) as usize;
-        if count == 0 || count > 4 || rest.len() < count {
-            return None;
-        }
-        let length = rest[..count].iter().fold(0usize, |length, byte| length << 8 | *byte as usize);
-        rest = &rest[count..];
-        length
-    };
-    (rest.len() >= length).then(|| (tag, &rest[..length], &rest[length..]))
-}
 
-/// `stdout.split(/(?=-----BEGIN CERTIFICATE-----)/g)` without empty parts, duplicates dropped in first-seen order.
-pub fn split_pem_certificates(text: &str) -> Vec<String> {
-    const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
-    let mut certificates: Vec<String> = Vec::new();
-    let starts: Vec<usize> = text.match_indices(BEGIN).map(|(index, _)| index).collect();
-    let mut bounds = vec![0];
-    bounds.extend(starts.iter().copied().filter(|start| *start > 0));
-    bounds.push(text.len());
-    for pair in bounds.windows(2) {
-        let part = &text[pair[0]..pair[1]];
-        if !part.is_empty() && !certificates.iter().any(|known| known == part) {
-            certificates.push(part.to_owned());
-        }
-    }
-    certificates
-}
 
 #[cfg(test)]
 mod tests {

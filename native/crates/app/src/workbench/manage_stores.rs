@@ -49,12 +49,6 @@ pub enum AddStore {
 }
 
 impl Workbench {
-    pub(super) fn register_manage_stores_commands(&mut self) {
-        self.commands.register(MANAGE_STORES, |workbench, _, window, cx| {
-            workbench.show_manage_stores(window, cx);
-            Outcome::done()
-        });
-    }
 
     /// The Filter > Store command of each store, by its id, those of `previous` dropped.
     pub(super) fn register_store_searches(&mut self, previous: &Stores) {
@@ -70,34 +64,6 @@ impl Workbench {
         }
     }
 
-    fn show_manage_stores(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(lock) = self.stores.lock() {
-            let message = match lock {
-                Lock::Policy => "The extension stores are set by your organization's policy and cannot be changed.",
-                Lock::ServiceUrl => "The extension store is set by extensions.gallery.serviceUrl and cannot be changed here.",
-            };
-            self.notify(Notification::new(crate::notifications::Severity::Info, message));
-            return;
-        }
-        let product = self.store_layers().0;
-        let mut input = QuickInput::new(0, Kind::QuickPick);
-        input.can_select_many = true;
-        input.sort_by_label = false;
-        input.title = Some("Manage Stores".into());
-        let shortcut = if cfg!(target_os = "macos") { "⌥↩" } else { "Alt+Enter" };
-        input.placeholder = Some(format!("Highest priority first · {shortcut} to Add Store"));
-        input.custom_label = Some(format!("{ADD_STORE}..."));
-        let items = self.stores.all().iter().enumerate().map(|(handle, store)| {
-            let buttons = store_buttons(!is_listed(&product, &store.id), handle, self.stores.all().len());
-            Entry::Item(Item { buttons, description: Some(store.url.clone()), handle: handle as i64, label: store.name.clone(), pickable: true, picked: store.enabled, ..Item::default() })
-        });
-        input.set_items(items.collect());
-        input.select_picked_items();
-        let ids = self.stores.all().iter().map(|store| store.id.clone()).collect();
-        let id = self.quick_inputs.add(input, Owner::ManageStores(ids));
-        self.show_quick_input(id, window, cx);
-        self.flush_quick_input_events(window, cx);
-    }
 
     pub(crate) fn manage_stores_event(&mut self, id: i64, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Owner::ManageStores(ids)) = self.quick_inputs.owner(id) else { return };
