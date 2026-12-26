@@ -20,6 +20,7 @@ use serde_json::Value;
 use super::Workbench;
 use super::host_requests::uri_parts;
 use crate::commands::Outcome;
+#[cfg(test)]
 use crate::extension_host_start::HostStart;
 use crate::main_thread::{HostEvent, HostRequest};
 use crate::markers::ReadOptions;
@@ -124,6 +125,7 @@ impl Workbench {
     pub(super) fn start_extension_hosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let extensions = self.extensions_to_run();
         self.set_running_extensions_after_restart(extensions, cx);
+        #[cfg(test)]
         self.start_extension_host(window, cx);
     }
 
@@ -222,6 +224,7 @@ impl Workbench {
     }
 
     /// A new host for the window's running extensions; the old one's documents, editors and tabs are sent again.
+    #[cfg(test)]
     fn start_extension_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(launch) = self.host_launch.clone() else {
             #[cfg(test)]

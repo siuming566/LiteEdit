@@ -48,6 +48,7 @@ pub(super) fn store_handed_collections(storage: &Mutex<Storage>, to_write: &Mute
 impl Workbench {
     /// The constructors of the two main thread actors: restored environment variable collections and the default
     /// profile go to the host once at startup.
+    #[cfg(test)]
     pub fn start_terminal_host(&mut self) {
         let stored = self.workspace_storage.lock().unwrap().get(STORAGE_KEY).map(str::to_owned);
         let collections = EnvironmentCollections::load(stored.as_deref());

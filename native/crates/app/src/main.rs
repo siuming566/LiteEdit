@@ -39,6 +39,8 @@ mod navigation;
 mod editor_history;
 mod explorer;
 mod extension_enablement;
+mod workspace_watches;
+#[cfg(test)]
 mod extension_host_start;
 mod extension_point_messages;
 mod extension_recommendations;
@@ -199,9 +201,6 @@ fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
     if cli_start || std::env::var_os("ELECTRON_NO_ATTACH_CONSOLE").is_none() {
         cli::route_stdio_to_console();
-    }
-    if args.get(1).is_some_and(|arg| arg == update::install::APPLY_UPDATE) {
-        return update::install::apply_update(&args[2..]);
     }
     let flag_value = |flag: &str| args.iter().position(|arg| arg == flag).and_then(|i| args.get(i + 1)).cloned();
     // Packaged (product::BUNDLED_APP) the app files sit beside the binary's folder; run from the
@@ -670,9 +669,6 @@ fn prepare_window(request: WindowRequest, cx: &mut App) -> anyhow::Result<(Prepa
     });
     let user_extensions = UserExtensions { global_storage: Some(user_data.join("User/globalStorage")), extensions_file: profile.current.extensions_resource.clone(), profiles_home: Some(profiles_home), ..UserExtensions::new(user_extensions_folder, &VERSION) };
     let mut extensions = builtins.clone();
-    if let Some(development) = &development {
-        development.add_extension(&mut extensions)?;
-    }
     exthost::zed_manifest::resolve_language_ids(&mut extensions, &[]);
     let proposed_api = exthost::proposed_api::ProposedApi::new(
         &exthost::proposed_api::Environment {
@@ -988,9 +984,6 @@ fn build_workbench(prepared: PreparedWindow, window: &mut Window, cx: &mut gpui:
         workbench.restore_auxiliary_windows(cx);
     }
     // A command-line diff opens asynchronously. Do not cover it with the startup page.
-    if restores_parts {
-        workbench.run_startup_page(args.iter().any(|arg| arg == "--skip-welcome"), window, cx);
-    }
     perf::set_startup_editors(workbench.visible_editor_ids());
     perf::mark("code/didRestoreEditors");
     if let Some(url) = &open_url {

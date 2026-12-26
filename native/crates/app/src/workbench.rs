@@ -421,6 +421,7 @@ pub struct Workbench {
     /// The recent crashes of the window's extension hosts, which limit the automatic restarts.
     extension_host_crashes: extension_host_restart::CrashTracker,
     /// How `open_window` runs this window's hosts; `None` in a workbench a test builds, whose restart starts no host.
+    #[cfg(test)]
     pub(crate) host_launch: Option<crate::extension_host_start::HostLaunch>,
     /// extensionsProposedApi.ts of this window, for the extensions a host restart scans again.
     pub proposed_api: exthost::proposed_api::ProposedApi,
@@ -934,6 +935,7 @@ impl Workbench {
             extension_locks: Default::default(),
             extension_host_stopped: None,
             extension_host_crashes: Default::default(),
+    #[cfg(test)]
             host_launch: None,
             proposed_api: exthost::proposed_api::ProposedApi::unbuilt(),
             proxy_auth: proxy_auth::ProxyAuth::default(),
@@ -1165,7 +1167,6 @@ impl Workbench {
         workbench.register_notebook_commands();
         workbench.update_cell_undo_redo_comparison_key();
         workbench.register_interactive_commands();
-        workbench.register_repl_commands();
         workbench.register_diff_editor_commands();
         workbench.register_file_compare_commands();
         workbench.register_diff_gutter_commands();
@@ -1191,7 +1192,6 @@ impl Workbench {
         workbench.register_find_commands();
         workbench.register_sticky_scroll_commands();
         workbench.register_context_commands();
-        workbench.register_run_commands();
         workbench.register_activity_bar_context_menu_commands();
         workbench.register_quick_input_commands();
         workbench.register_quick_access_commands();
@@ -1273,15 +1273,12 @@ impl Workbench {
         workbench.start_system_events(cx);
         workbench.user_activity(cx);
         workbench.register_trusted_publisher_commands();
-        workbench.register_manage_stores_commands();
         workbench.register_user_data_profile_commands();
         workbench.register_profiles_editor_commands();
-        workbench.register_settings_import_commands();
         workbench.register_workspace_trust_commands();
         workbench.register_workspace_trust_editor_commands();
         workbench.register_appearance_customization_commands();
         workbench.register_host_commands();
-        workbench.register_activation_error_commands();
         workbench.register_workspace_commands();
         workbench.register_workspace_editing_commands();
         workbench.register_dialog_commands();
@@ -1296,9 +1293,6 @@ impl Workbench {
         workbench.register_move_view_actions();
         workbench.register_localization_commands();
         workbench.register_new_file_commands();
-        workbench.register_welcome_page_commands();
-        workbench.register_playground_commands();
-        workbench.register_process_explorer_commands();
         workbench.register_auxiliary_window_commands();
         workbench.register_menubar_commands();
         // Keybindings resolve before the focused element sees the key, and with nothing focused too.

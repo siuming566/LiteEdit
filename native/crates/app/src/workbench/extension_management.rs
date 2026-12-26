@@ -637,6 +637,7 @@ impl Workbench {
 
     /// extensionsWatcher.ts: the profile's `extensions.json` changes when the CLI or another window installs or
     /// uninstalls; this window then starts and stops those extensions.
+    #[cfg(test)]
     pub fn start_extensions_watcher(&mut self, cx: &mut Context<Self>) {
         let (sender, mut receiver) = mpsc::unbounded::<Vec<Change>>();
         let watcher = match Watcher::new(move |changes| drop(sender.unbounded_send(changes))) {

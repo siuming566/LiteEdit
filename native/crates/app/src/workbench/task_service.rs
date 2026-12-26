@@ -226,6 +226,7 @@ impl Markers for WorkbenchMarkers<'_> {
 
 impl Workbench {
     /// The task types, problem patterns and matchers of the running extensions; the run commands.
+    #[cfg(test)]
     pub fn start_tasks(&mut self) {
         let contributions: Vec<(&str, &Value)> = self.extensions.iter().map(|extension| (extension.id.as_str(), &extension.description["contributes"])).collect();
         self.tasks = TaskService::new(&contributions);
