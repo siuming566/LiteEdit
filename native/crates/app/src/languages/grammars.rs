@@ -81,30 +81,15 @@ impl TreeSitterGrammar {
     }
 
     fn compile(&self) -> Result<treesitter::Grammar, String> {
-        if let Some(zed) = &self.zed {
-            let wasm = std::fs::read(&zed.wasm).map_err(|error| format!("{}: {error}", zed.wasm.display()))?;
-            let language = treesitter::load_language(&zed.name, &wasm).map_err(|error| error.to_string())?;
-            let highlights = std::fs::read_to_string(&zed.highlights).map_err(|error| format!("{}: {error}", zed.highlights.display()))?;
-            return treesitter::Grammar::zed(treesitter::GrammarOptions { language_id: &self.language_id, encoded_language_id: 1, language, highlights: &highlights }, &zed.scope).map_err(|error| error.to_string());
-        }
-        let root = app_root();
-        let language_id = self.language_id.as_str();
-        let wasm_path = root.join(format!("node_modules/@vscode/tree-sitter-wasm/wasm/tree-sitter-{language_id}.wasm"));
-        let wasm = std::fs::read(&wasm_path).map_err(|error| format!("{}: {error}", wasm_path.display()))?;
-        let highlights_path = root.join(format!("src/vs/editor/common/languages/highlights/{language_id}.scm"));
-        let highlights = std::fs::read_to_string(&highlights_path).map_err(|error| format!("{}: {error}", highlights_path.display()))?;
-        let language = treesitter::load_language(language_id, &wasm).map_err(|error| error.to_string())?;
-        // Without injections every token is in the model's language, so no id needs telling apart.
-        treesitter::Grammar::new(treesitter::GrammarOptions { language_id, encoded_language_id: 1, language, highlights: &highlights }).map_err(|error| error.to_string())
+        Err("WebAssembly grammars are unavailable in LiteEdit".into())
     }
 }
 
 /// `supportsLanguage`: VS Code's tree-sitter grammar of `language` while `editor.experimental.preferTreeSitter.<language>`
 /// is on, which `_createTokenBackend` then tokenizes the model with.
-pub fn tree_sitter_grammar(language: &str, settings: &Settings) -> Option<Arc<TreeSitterGrammar>> {
-    let grammar = GRAMMARS.iter().find(|grammar| grammar.language_id == language)?;
-    let preferred = settings.get_value(Some(&format!("{PREFER_TREE_SITTER}.{language}")), &Overrides::default()) == Some(Value::Bool(true));
-    preferred.then(|| grammar.clone())
+pub fn tree_sitter_grammar(_language: &str, _settings: &Settings) -> Option<Arc<TreeSitterGrammar>> {
+    // The bundled grammars are TextMate grammars.
+    None
 }
 
 #[cfg(test)]

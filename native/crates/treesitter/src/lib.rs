@@ -20,7 +20,7 @@ mod tree;
 pub use capture_names::{
     CAPTURE_SCOPES, TEXTMATE_SCOPE_KEYS, UI_COLORS, scope_keys, textmate_scope, zed_syntax_key,
 };
-pub use engine::{Error, load_language, set_module_cache_directory};
+pub use engine::Error;
 pub use grammar::{Grammar, GrammarOptions};
 pub use outline::{OutlineItem, OutlineQuery};
 pub use text::{TextBuffer, TextSource};
