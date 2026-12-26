@@ -5,7 +5,6 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use futures::FutureExt;
 use futures::channel::oneshot;
 use gpui::{Context, Window};
 use serde_json::{Value, json};

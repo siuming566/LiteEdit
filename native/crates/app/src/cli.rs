@@ -74,17 +74,8 @@ pub fn main(process_args: Vec<String>, working_dir: &Path, app_root: &Path) -> i
         };
     }
     if crate::cli_process::handles(&parsed) {
-        let run = || {
-            let user_data = crate::prepare_user_data(parsed.non_empty_string("user-data-dir"))?;
-            crate::cli_process::run(&parsed, &user_data, working_dir, &crate::scan_system_extensions(app_root)?, &mut std::io::stdout())
-        };
-        return match run() {
-            Ok(()) => 0,
-            Err(error) => {
-                eprintln!("{error:#}");
-                1
-            }
-        };
+        eprintln!("LiteEdit does not support extension management.");
+        return 1;
     }
     let mut argv = args.to_vec();
     if parsed.flag("transient") {

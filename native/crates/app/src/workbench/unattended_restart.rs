@@ -131,11 +131,8 @@ impl Workbench {
     }
 }
 
-/// `hasNonEditorWindow`: of the floating windows only editor windows come back after a restart. The process
-/// explorer is the port's one window that is no editor part (upstream's is an editor in an auxiliary window).
-fn floating_window_blocker(cx: &gpui::App) -> Option<Blocker> {
-    let open = cx.windows().iter().any(|window| window.downcast::<super::process_explorer::ProcessExplorer>().is_some());
-    open.then_some(("workbench.floatingWindowNotRestorable", None))
+fn floating_window_blocker(_cx: &gpui::App) -> Option<Blocker> {
+    None
 }
 
 /// terminalUnattendedRestart.ts `INTERACTIVE_SHELLS`, of the shell types the port detects.

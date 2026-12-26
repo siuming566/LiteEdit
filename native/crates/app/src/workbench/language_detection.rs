@@ -1,22 +1,14 @@
-//! languageDetectionWorkerServiceImpl.ts `LanguageDetectionService` with its worker in Bun, textEditorModel.ts
-//! `autoDetectLanguage`, and languageDetection.contribution.ts: the status bar's "Accept Detected Language" light bulb
-//! and `editor.detectLanguage` (Shift+Alt+D).
+//! Native language selection from file associations.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, Command, Stdio};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use futures::channel::oneshot;
 use gpui::{AnyElement, Context, Rgba, Task, div, prelude::*, px};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::Workbench;
 use crate::commands::Outcome;
-#[cfg(test)]
-use crate::language_detection::detected_languages;
 
 /// textEditorModel.ts `AUTO_DETECT_LANGUAGE_THROTTLE_DELAY`.
 const AUTO_DETECT_DELAY: Duration = Duration::from_millis(600);
@@ -24,13 +16,9 @@ const AUTO_DETECT_DELAY: Duration = Duration::from_millis(600);
 const STATUS_DELAY: Duration = Duration::from_millis(1000);
 const DETECT_COMMAND: &str = "editor.detectLanguage";
 
-type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Vec<(String, f64)>>>>>;
 
 #[derive(Default)]
 pub(super) struct LanguageDetection {
-    worker: Option<Worker>,
-    /// `_loadFailed`: the worker could not start, so detection answers nothing from now on.
-    failed: bool,
     /// textEditorModel.ts `autoDetectLanguageThrottler`: one per model.
     auto_detect: HashMap<(String, PathBuf), Task<()>>,
     status: Option<Task<()>>,
@@ -43,12 +31,6 @@ pub(super) enum Detection {
     Model(Vec<String>),
 }
 
-struct Worker {
-    _job: exthost::BackgroundJob,
-    stdin: ChildStdin,
-    pending: Pending,
-    next_id: u64,
-}
 
 impl Workbench {
     pub(super) fn register_language_detection(&mut self) {
@@ -95,35 +77,6 @@ impl Workbench {
         None
     }
 
-    /// `ModelOperations.runModel` in the Bun worker, started on first use.
-    fn run_language_model(&mut self, content: String) -> Option<oneshot::Receiver<Vec<(String, f64)>>> {
-        // The worker answers on its own thread, which wakes the task outside a gpui test's scheduler and panics it.
-        if cfg!(test) || self.language_detection.failed {
-            return None;
-        }
-        if self.language_detection.worker.is_none() {
-            match start_worker(&self.app_root) {
-                Ok(worker) => self.language_detection.worker = Some(worker),
-                Err(error) => {
-                    eprintln!("language detection: {error}");
-                    self.language_detection.failed = true;
-                    return None;
-                }
-            }
-        }
-        let worker = self.language_detection.worker.as_mut().expect("started above");
-        let id = worker.next_id;
-        worker.next_id += 1;
-        let (sender, receiver) = oneshot::channel();
-        worker.pending.lock().unwrap().insert(id, sender);
-        let line = json!({ "id": id, "content": content }).to_string() + "\n";
-        if worker.stdin.write_all(line.as_bytes()).is_err() {
-            self.language_detection.worker = None;
-            self.language_detection.failed = true;
-            return None;
-        }
-        Some(receiver)
-    }
 
     /// The active model changed: the throttled `autoDetectLanguage`, and the status bar's offer.
     pub(super) fn language_detection_model_changed(&mut self, cx: &mut Context<Self>) {
@@ -226,50 +179,9 @@ fn accept_detected_language_label(name: &str) -> String {
     crate::nls::localize_args("vs/workbench/contrib/languageDetection/browser/languageDetection.contribution#status.autoDetectLanguage", "Accept Detected Language: {0}", &[name])
 }
 
-/// The Bun worker over `@vscode/vscode-languagedetection` in the app's node_modules; a thread hands its answers to
-/// the waiting requests.
-fn start_worker(app_root: &Path) -> std::io::Result<Worker> {
-    let root = app_root.join("node_modules/@vscode/vscode-languagedetection");
-    let mut command = Command::new(exthost::Runtime::Bun.executable());
-    command
-        .args(["--eval", include_str!("../language_detection/worker.mjs")])
-        .env("VSCODE_LANGUAGE_DETECTION_ROOT", &root)
-        .env("DO_NOT_TRACK", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let (mut child, _job) = exthost::BackgroundJob::spawn_leaf(&mut command)?;
-    let stdin = child.stdin.take().expect("piped");
-    let stdout = child.stdout.take().expect("piped");
-    let pending: Pending = Arc::default();
-    let answers = pending.clone();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            let Ok(answer) = serde_json::from_str::<Value>(&line) else { continue };
-            let Some(sender) = answer["id"].as_u64().and_then(|id| answers.lock().unwrap().remove(&id)) else { continue };
-            let results = answer["results"].as_array().into_iter().flatten().filter_map(|result| Some((result["languageId"].as_str()?.to_owned(), result["confidence"].as_f64()?))).collect();
-            let _ = sender.send(results);
-        }
-        let _ = child.wait();
-    });
-    Ok(Worker { _job, stdin, pending, next_id: 0 })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_worker_runs_the_model_from_node_modules() {
-        let repo = Path::new(env!("VSCODE_SRC")).to_path_buf();
-        let mut worker = start_worker(&repo).unwrap();
-        let (sender, receiver) = oneshot::channel();
-        worker.pending.lock().unwrap().insert(7, sender);
-        let content = "import os\ndef main():\n    print(os.getcwd())\n\nif __name__ == \"__main__\":\n    main()\n";
-        worker.stdin.write_all((json!({ "id": 7, "content": content }).to_string() + "\n").as_bytes()).unwrap();
-        let results = futures::executor::block_on(receiver).unwrap();
-        assert_eq!(detected_languages(&results), ["py"]);
-    }
 
     /// textEditorModel.ts: every untitled model's `onDidChangeContent` runs `autoDetectLanguage`, shown or not.
     #[gpui::test]

@@ -112,7 +112,6 @@ mod search_model;
 mod semantic_tokens;
 mod default_document_colors;
 mod ghost_text;
-mod language_detection;
 mod encoding_guess;
 mod settings_editor;
 #[cfg(unix)]
@@ -224,7 +223,6 @@ fn main() -> anyhow::Result<()> {
     if product::is_stable() {
         config::registry::use_stable_quality();
     }
-    // Leave the optional JS encoding worker unconfigured. Native BOM detection still works.
     languages::set_app_root(&app_root);
     if cli_start {
         std::process::exit(cli::main(args, &working_dir, &app_root));
