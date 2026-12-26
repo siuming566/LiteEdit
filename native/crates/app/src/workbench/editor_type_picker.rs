@@ -11,8 +11,8 @@ use gpui::{Bounds, ClickEvent, Context, Div, MouseButton, Pixels, Stateful, Wind
 use serde_json::{Value, json};
 
 use super::Workbench;
-use super::custom_editors::{RANK_EXCLUSIVE, TEXT_EDITOR_ID};
 use super::host_requests::uri_parts;
+const TEXT_EDITOR_ID: &str = "default";
 use super::hover::{HoverContent, HoverOptions};
 use crate::commands::Outcome;
 use crate::menus::MenuAction;
@@ -50,9 +50,6 @@ pub(super) struct EditorTypes {
 /// `getAvailableEditorTypes` over the resource's editors (id, label, provider, unconfigured `*` option): the `*`
 /// option editors and the hidden ones are left out unless active; nothing to switch between gives `None`.
 fn available_editors(editors: Vec<(String, String, String, u8, bool)>, current: &str, hidden: &[&str]) -> Option<Vec<(String, String, String)>> {
-    if editors.iter().any(|(_, _, _, rank, _)| *rank == RANK_EXCLUSIVE) {
-        return None;
-    }
     let editors: Vec<(String, String, String)> = editors
         .into_iter()
         .filter(|(id, _, _, _, universal_option)| id == current || (!universal_option && !hidden.contains(&id.as_str())))
@@ -101,26 +98,17 @@ impl Workbench {
                 let current = diff.custom.as_ref().map_or(TEXT_EDITOR_ID, |custom| custom.view_type.as_str());
                 (modified.clone(), Some((original, modified)), current.to_owned())
             }
-            None => {
-                let (resource, current) = self.active_editor_type()?;
-                (resource, None, current)
-            }
+            None => return None,
         };
         if self.editors.active_tab().is_some_and(|tab| self.editors.side_by_sides.contains_key(&tab.model_id) && !self.editors.plain_side_by_sides.contains(&tab.model_id)) {
             current = SPLIT_SETTINGS_EDITOR_ID.to_owned();
         }
-        if !self.can_switch_untitled_editor(&resource, &current) {
-            return None;
-        }
         let (scheme, path) = uri_parts(&resource).ok()?;
         let is_diff = diff.is_some();
-        let mut editors = self.resource_editors(scheme, &path, is_diff);
-        let (mut default_id, mut pattern) = self.default_editor(scheme, &path, true, is_diff);
+        let mut editors: Vec<(String, String, String, u8, bool)> = Vec::new();
+        let (mut default_id, mut pattern) = (TEXT_EDITOR_ID.to_owned(), String::new());
         if !is_diff && self.split_settings_enabled(scheme, &path) {
-            // The split settings editor ranks as the text editor and its glob is the longer one.
-            if default_id == TEXT_EDITOR_ID && (default_id.clone(), pattern.clone()) == self.default_editor(scheme, &path, false, false) {
-                (default_id, pattern) = (SPLIT_SETTINGS_EDITOR_ID.to_owned(), "**/settings.json".to_owned());
-            }
+            (default_id, pattern) = (SPLIT_SETTINGS_EDITOR_ID.to_owned(), "**/settings.json".to_owned());
             editors.insert(0, (SPLIT_SETTINGS_EDITOR_ID.to_owned(), crate::nls::localize_key(Some("vs/workbench/contrib/preferences/common/preferencesContribution#splitSettingsEditorLabel"), "Split Settings Editor").into_owned(), "Built-in".to_owned(), 0, false));
         }
         let editors = available_editors(editors, &current, hidden)?;
@@ -129,9 +117,9 @@ impl Workbench {
 
     /// preferencesContribution.ts: `**/settings.json` opens in the split settings editor while
     /// `workbench.settings.useSplitJSON` or `openDefaultSettings` is on.
-    fn split_settings_enabled(&self, scheme: &str, path: &Path) -> bool {
+    fn split_settings_enabled(&self, _scheme: &str, path: &Path) -> bool {
         let enabled = self.setting("workbench.settings.useSplitJSON") == json!(true) || self.setting("workbench.settings.openDefaultSettings") == json!(true);
-        enabled && super::custom_editors::resource_matcher(scheme, path).is_some_and(|matches| matches("**/settings.json"))
+        enabled && path.file_name().is_some_and(|name| name == "settings.json")
     }
 
     /// `.breadcrumbs-editor-type` (breadcrumbscontrol.css): the current type's label and a chevron, 11px, at the
@@ -195,7 +183,7 @@ impl Workbench {
 
     fn editor_type_control_key(&self) -> String {
         // The group's active editor (its tab), not the model it edits: a merge editor over a file opened before is a new editor.
-        let active = self.editors.active_tab().map(|editor| (editor.model_id, self.active_editor_type().map(|(_, current)| current), self.editors.active_diff().is_some()));
+        let active = self.editors.active_tab().map(|editor| (editor.model_id, self.editors.active_diff().is_some()));
         format!("{active:?} {} {}", self.setting("breadcrumbs.showEditorType"), self.setting("workbench.editor.hiddenEditorTypes"))
     }
 
@@ -256,7 +244,6 @@ impl Workbench {
             let editor_id = id.clone();
             let default_resource = types.resource.clone();
             self.commands.register(&default_command, move |workbench, _, window, cx| {
-                workbench.set_default_editor(&default_resource, &editor_id, diff);
                 match workbench.available_editor_types(&[]) {
                     Some(types) => workbench.reopen_editor_type(&types, &editor_id, window, cx),
                     None => Outcome::done(),
@@ -278,7 +265,12 @@ impl Workbench {
         if let Some((original, modified)) = types.diff {
             actions.push(MenuAction::Separator);
             for (command, title, side) in [(OPEN_ORIGINAL, crate::nls::localize_key(Some("vs/workbench/browser/parts/editor/editorTypePicker#editorType.openOriginal"), "Open Original").into_owned(), original), (OPEN_MODIFIED, crate::nls::localize_key(Some("vs/workbench/browser/parts/editor/editorTypePicker#editorType.openModified"), "Open Modified").into_owned(), modified)] {
-                self.commands.register(command, move |workbench, _, window, cx| workbench.open_with_resolver(&side, None, json!({}), window, cx));
+                self.commands.register(command, move |workbench, _, window, cx| {
+                    if let Ok(uri) = crate::uri::Uri::from_json(&side) {
+                        workbench.open_file(std::path::PathBuf::from(uri.fs_path()), true, window, cx);
+                    }
+                    Outcome::done()
+                });
                 actions.push(MenuAction::Command { id: command.to_owned(), title, enabled: true, checked: false, alt: None });
             }
         }
@@ -301,17 +293,19 @@ impl Workbench {
         if editor_id == SPLIT_SETTINGS_EDITOR_ID {
             return self.show_split_settings(&types.resource, window, cx);
         }
-        self.reopen_with(&types.resource, &current, editor_id, false, window, cx)
+        let _ = current;
+        Outcome::done()
     }
 
     /// The Alt action: the resource opens with the editor in the group to the side, the source stays.
     fn open_editor_type_to_side(&mut self, resource: &Value, editor_id: &str, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
         self.activate_column(&json!(-2), None);
-        let opened_with = if editor_id == SPLIT_SETTINGS_EDITOR_ID { TEXT_EDITOR_ID } else { editor_id };
-        let outcome = self.open_with_resolver(resource, Some(opened_with), json!({ "pinned": true, "preserveFocus": false }), window, cx);
+        if let Ok(uri) = crate::uri::Uri::from_json(resource) {
+            self.open_file(std::path::PathBuf::from(uri.fs_path()), true, window, cx);
+        }
         match editor_id == SPLIT_SETTINGS_EDITOR_ID {
             true => self.show_split_settings(resource, window, cx),
-            false => outcome,
+            false => Outcome::done(),
         }
     }
 

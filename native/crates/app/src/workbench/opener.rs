@@ -256,7 +256,10 @@ async fn open_in_editor(workbench: &WeakEntity<Workbench>, uri: Uri, open_to_sid
         options["position"] = json!(SIDE_GROUP);
     }
     // codeEditorService.ts opens an untyped input. Wait for the selected editor, including a provider's resolve.
-    let Ok(outcome) = workbench.update_in(cx, |workbench, window, cx| workbench.open_with_resolver(&uri.to_json(), None, options, window, cx)) else { return false };
+    let Ok(outcome) = workbench.update_in(cx, |workbench, window, cx| {
+        workbench.open_file(std::path::PathBuf::from(uri.fs_path()), true, window, cx);
+        Outcome::done()
+    }) else { return false };
     let result = match outcome {
         Outcome::Ready(result) => result,
         Outcome::Pending(answer) => answer.await.unwrap_or(Ok(Value::Null)),

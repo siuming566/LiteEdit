@@ -43,9 +43,7 @@ impl Workbench {
             let Some(editor) = workbench.editors.active() else { return Outcome::done() };
             let (scheme, path) = (editor.document().scheme.clone(), editor.document().path.clone());
             // Its Markdown language matches it with the editors of `*.md` files.
-            if workbench.resource_editors(&scheme, &path, false).iter().any(|(id, ..)| id == MARKDOWN_EDITOR_ID) {
-                return workbench.reopen_active_editor_with(Some(MARKDOWN_EDITOR_ID.into()), window, cx);
-            }
+            let _ = (scheme, path);
             Outcome::done()
         });
     }

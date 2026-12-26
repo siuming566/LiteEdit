@@ -122,7 +122,6 @@ mod trusted_domains;
 mod undo_redo;
 mod untitled;
 mod variables;
-mod webview;
 use config::uri;
 mod user_data_profile;
 #[cfg(target_os = "windows")]
@@ -263,8 +262,6 @@ fn main() -> anyhow::Result<()> {
     // An unbundled build gets no `open-url` event: `--open-url <url>` hands the url in.
     let open_url = flag_value("--open-url");
     let shell_env_error = apply_shell_env(args.iter().any(|arg| arg == "--force-disable-user-env"), &user_data);
-    #[cfg(target_os = "linux")]
-    use_shared_memory_webview_frames();
     // main.ts: `--export-default-keybindings [folder]`, a folder relative to the working directory, else `<appRoot>/doc`.
     // keybindingsExport.contribution.ts ignores it on a stable build.
     let export_default_keybindings = (args.iter().any(|arg| arg == "--export-default-keybindings") && !product::is_stable()).then(|| {
@@ -312,10 +309,7 @@ fn main() -> anyhow::Result<()> {
         workbench::accessibility::watch_assistive_apps(cx);
         full_screen::watch_closed_windows(cx);
         #[cfg(target_os = "linux")]
-        {
-            webview::pump_gtk(cx);
-            workbench::warm_linux_monospace(cx);
-        }
+        workbench::warm_linux_monospace(cx);
         // app.ts `macOpenFiles`: AppKit sends the launch's documents before `applicationDidFinishLaunching:`; they take the
         // startup window's place and open from the task, as effects deferred from this callback never run.
         let launch_urls: Vec<Vec<String>> = std::iter::from_fn(|| urls.try_recv().ok()).collect();
@@ -946,13 +940,9 @@ fn build_workbench(prepared: PreparedWindow, window: &mut Window, cx: &mut gpui:
     let backup_folder = empty_window.map(|folder| user_data.join("Backups").join(folder));
     workbench.start_backups(&user_data, backup_folder, window, cx);
     perf::mark("code/willRestoreEditors");
-    let resolver_cache = workbench.take_editor_resolver_cache();
-    let editors_known = workbench.restore_custom_editors_memento();
-    if !editors_known {
-        workbench.set_restored_editor_type_controls();
-    }
+    workbench.set_restored_editor_type_controls();
     let restores_parts = files.is_empty();
-    workbench.open_command_line_files(files, Some((&resolver_cache, editors_known)), window, cx);
+    workbench.open_command_line_files(files, None, window, cx);
     if restores_parts && workbench.editors.active().is_some() && window.focused(cx).is_none() {
         // editorGroupView.ts `restoreEditors`: the active group's restored editor takes the focus unless
         // something else took it meanwhile.
@@ -1352,19 +1342,6 @@ fn apply_shell_env(force_disable: bool, user_data: &Path) -> Option<String> {
             Some(message)
         }
         None => None,
-    }
-}
-
-/// Each Linux webview paints in a GtkOffscreenWindow, which has no GL. WebKitGTK's default DMA-BUF frames make the
-/// view ask GDK for a GL context on that window, and GDK's `g_error` aborts the editor (rscode#327, #369, #494).
-/// Shared-memory frames are drawn with cairo, the surface `pump_gtk` reads back; the web process keeps its GPU.
-/// Set before GTK starts, unless the user set it.
-#[cfg(target_os = "linux")]
-fn use_shared_memory_webview_frames() {
-    const FORCE_SHM: &str = "WEBKIT_DMABUF_RENDERER_FORCE_SHM";
-    if std::env::var_os(FORCE_SHM).is_none() {
-        // SAFETY: as in `apply_shell_env`: the host and the UI start later; the `launch` thread reads no environment variable.
-        unsafe { std::env::set_var(FORCE_SHM, "1") };
     }
 }
 

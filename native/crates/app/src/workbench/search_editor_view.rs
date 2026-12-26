@@ -131,7 +131,6 @@ impl Workbench {
             None if editor.document().scheme == super::local_history_actions::LOCAL_HISTORY_SCHEME => {
                 self.local_history_labels.get(&editor.document().path).cloned().unwrap_or_else(|| editor.document().name())
             }
-            None if editor.document().scheme == super::extension_editor::EXTENSION_EDITOR_SCHEME => self.extension_editor_name(&editor.document().path),
             None if editor.document().scheme == super::modal_editor_group::PREFERENCES_EDITOR_SCHEME => match editor.document().path.to_str() {
                 Some(super::modal_editor_group::SETTINGS_EDITOR_PATH) => crate::nls::localize_key(Some("vs/workbench/services/preferences/common/preferencesEditorInput#settingsEditor2InputName"), "Settings").into_owned(),
                 Some(super::modal_editor_group::PROFILES_EDITOR_PATH) => crate::nls::localize_key(Some("vs/workbench/contrib/userDataProfile/browser/userDataProfilesEditor#userDataProfiles"), "Profiles").into_owned(),
@@ -141,7 +140,6 @@ impl Workbench {
             },
             None => super::preferences::editor_label(&editor.document())
                 .or_else(|| self.diff_name(editor))
-                .or_else(|| self.webview_title(&editor.document().path))
                 .or_else(|| editor.text_model().preferred_name.clone())
                 .unwrap_or_else(|| editor.document().name()),
         }

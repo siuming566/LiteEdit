@@ -12,8 +12,8 @@ use super::{CHANGE_LANGUAGE, SETTING};
 use crate::editor::OpenEditor;
 use crate::workbench::Workbench;
 use crate::workbench::hover::{HoverContent, HoverOptions};
-use crate::workbench::custom_editors::TEXT_EDITOR_ID;
 use crate::main_thread_quick_open::Owner;
+const TEXT_EDITOR_ID: &str = "default";
 
 pub(in crate::workbench) const ACTIONS_SETTING: &str = "workbench.editor.experimental.emptyEditorHintActions";
 const HIDE_COMMAND: &str = "editor.action.hideEmptyEditorHint";
@@ -106,57 +106,25 @@ impl Workbench {
 
     /// `_getEntryGroups`: Select a Language, then the editor last picked from the hint or the Markdown Editor, else
     /// Open With Another Editor.
-    pub(super) fn empty_editor_hint_entry_groups(&self, editor: &OpenEditor) -> Vec<Vec<Entry>> {
-        let document = editor.document();
-        let other_editors: Vec<(String, String)> = match self.resource_editors(&document.scheme, &document.path, false) {
-            editors if editors.iter().any(|(.., rank, _)| *rank == crate::workbench::custom_editors::RANK_EXCLUSIVE) => Vec::new(),
-            editors => editors.into_iter().filter(|(id, ..)| id != TEXT_EDITOR_ID).map(|(id, label, ..)| (id, label)).collect(),
-        };
-        let last_editor = self.profile_storage.lock().unwrap().get(LAST_UNTITLED_EDITOR).map(str::to_owned);
-        let primary = other_editors.iter().find(|(id, _)| Some(id) == last_editor.as_ref()).or_else(|| other_editors.iter().find(|(id, _)| id == MARKDOWN_EDITOR));
+    pub(super) fn empty_editor_hint_entry_groups(&self, _editor: &OpenEditor) -> Vec<Vec<Entry>> {
         let select_language = Entry { label: crate::nls::localize_key(Some("vs/workbench/contrib/codeEditor/browser/emptyTextEditorHint/emptyEditorHintActions#emptyEditorHintActions.selectLanguage"), "Select a Language").into_owned(), icon: "json", keybinding_command: Some(CHANGE_LANGUAGE), run: Run::SelectLanguage, editor_picker: false };
-        let open = match primary {
-            Some((id, label)) => {
-                let icon = if id == MARKDOWN_EDITOR { "markdown" } else { "files" };
-                Entry { label: crate::nls::localize_args("vs/workbench/contrib/codeEditor/browser/emptyTextEditorHint/emptyEditorHintActions#emptyEditorHintActions.openInEditor", "Open in {0}", &[&label]), icon, keybinding_command: None, run: Run::ReopenWith(id.clone()), editor_picker: true }
-            }
-            None => Entry { label: crate::nls::localize_key(Some("vs/workbench/contrib/codeEditor/browser/emptyTextEditorHint/emptyEditorHintActions#emptyEditorHintActions.openWith"), "Open With Another Editor...").into_owned(), icon: "files", keybinding_command: None, run: Run::ShowEditorPicker, editor_picker: false },
-        };
-        vec![vec![select_language], vec![open]]
+        vec![vec![select_language]]
     }
 
     /// The action `toAction` builds: this editor becomes the active one (it is), then the entry runs.
     pub(super) fn run_empty_editor_hint_entry(&mut self, run: Run, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.editor_focus, cx);
-        match run {
-            Run::SelectLanguage => drop(self.execute_command(CHANGE_LANGUAGE, Vec::new(), window, cx)),
-            Run::ReopenWith(editor_id) => {
-                let Some((resource, _)) = self.active_editor_type() else { return };
-                drop(self.reopen_active_editor_with(Some(editor_id), window, cx));
-                self.remember_untitled_editor(&resource);
-            }
-            Run::ShowEditorPicker => self.show_empty_editor_hint_picker(window, cx),
+        if matches!(run, Run::SelectLanguage) {
+            drop(self.execute_command(CHANGE_LANGUAGE, Vec::new(), window, cx));
         }
     }
 
     /// `_showEditorPicker`: Reopen Editor With, remembering the picked editor.
-    fn show_empty_editor_hint_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((resource, current)) = self.active_editor_type() else { return };
-        self.show_open_with_picker(resource, current, false, true, window, cx);
-        let picker = self.quick_inputs.find_id(|owner| matches!(owner, Owner::OpenWith(_)));
-        if let Some(Owner::OpenWith(picker)) = picker.and_then(|id| self.quick_inputs.owner_mut(id)) {
-            picker.remember_untitled_editor = true;
-        }
-    }
+    fn show_empty_editor_hint_picker(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
 
     /// `_reopenAndRemember` after the reopen: an editor other than the text editor now showing the resource is offered
     /// first next time.
-    pub(in crate::workbench) fn remember_untitled_editor(&mut self, resource: &Value) {
-        let Some((active_resource, editor_id)) = self.active_editor_type() else { return };
-        if editor_id != TEXT_EDITOR_ID && active_resource == *resource {
-            self.profile_storage.lock().unwrap().set(LAST_UNTITLED_EDITOR, editor_id);
-        }
-    }
+    pub(in crate::workbench) fn remember_untitled_editor(&mut self, _resource: &Value) {}
 
     /// `close`: hides the hint for this model only.
     fn close_empty_editor_hint(&mut self, window: &mut Window, cx: &mut Context<Self>) {

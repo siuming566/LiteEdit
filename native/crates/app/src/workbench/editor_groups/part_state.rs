@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use super::super::Workbench;
-use super::super::webview_panels::WEBVIEW_INPUT;
 use super::MAIN_PART;
+const WEBVIEW_INPUT: &str = "workbench.editors.webviewInput";
 use crate::editor_grid::{EditorGrid, Orientation, SerializedNode};
 
 const MEMENTO_KEY: &str = "memento/workbench.parts.editor";
@@ -126,7 +126,7 @@ impl Workbench {
                 let resource = json!({ "$mid": 1, "scheme": "untitled", "path": document.path.to_string_lossy() });
                 Some(json!({ "id": UNTITLED_EDITOR_INPUT, "value": json!({ "resourceJSON": resource, "modeId": document.language_id }).to_string() }))
             }
-            _ => self.serialized_webview_editor(editor).map(|webview| json!({ "id": WEBVIEW_INPUT, "value": webview.to_string() })),
+            _ => None,
         }
     }
 
@@ -221,10 +221,7 @@ impl Workbench {
                 },
                 // Its text comes from its backup (backup_tracker.rs `restore_backups`).
                 (Some(UNTITLED_EDITOR_INPUT), Some(path)) => crate::editor::TextDocument::untitled(&path, "", value["modeId"].as_str(), &self.languages, &self.settings.lock().unwrap()),
-                (Some(WEBVIEW_INPUT), _) => match self.restore_webview_editor(&value) {
-                    Some(document) => document,
-                    None => continue,
-                },
+                (Some(WEBVIEW_INPUT), _) => continue,
                 _ => continue,
             };
             self.editors.open(document, group["preview"].as_u64() == Some(index as u64));

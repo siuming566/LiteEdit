@@ -219,7 +219,6 @@ impl Workbench {
                 2 => {
                     if let Ok((source_scheme, ref source)) = uri_parts(&pair["source"]) {
                         changed |= self.move_models(source_scheme, source, scheme, target, cx);
-                        self.move_custom_editors(source_scheme, source, scheme, target);
                         if source_scheme == "file" && scheme == "file" {
                             self.move_local_history(source, target, cx);
                         }
@@ -231,7 +230,6 @@ impl Workbench {
         if changed {
             self.editors_changed(cx);
         }
-        self.resolve_custom_editors(cx);
         cx.notify();
     }
 

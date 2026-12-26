@@ -244,9 +244,7 @@ impl Workbench {
         for editor in copies.into_iter().map(|(_, copy)| copy).chain(moved) {
             self.insert_moved_editor(editor);
         }
-        for (source, copy) in copied {
-            self.copy_custom_text_editor(source, copy, cx);
-        }
+        let _ = copied;
         if let (Transfer::CopyGroup | Transfer::MoveGroup, Some(active)) = (transfer, active) {
             self.editors.activate(active.min(self.editors.editors.len().saturating_sub(1)));
         }
@@ -259,7 +257,6 @@ impl Workbench {
         self.auxiliary_windows.windows.last_mut().expect("created above").focus_scrolled = empty;
         self.close_group_if_empty(source);
         self.editors_changed(cx);
-        self.resolve_custom_editors(cx);
     }
 
     /// How far the part's groups draw up (`focus_scrolled`), which ends once the part is more than one empty group.
@@ -576,12 +573,11 @@ impl Workbench {
         let action_widget = self.action_widget(window, cx);
         let hover = self.hover_widget(window, cx);
         let mut overlays: Vec<AnyElement> = Vec::new();
-        overlays.extend(quick_input.map(|widget| super::webview_panels::over_webviews(div().absolute().top_0().left_0().child(widget))));
-        overlays.extend(context_menu.map(super::webview_panels::over_webviews));
-        overlays.extend(dialog.map(super::webview_panels::over_webviews));
-        overlays.extend(action_widget.map(super::webview_panels::over_webviews));
-        // As the main window's, above the overlays it belongs to (a dialog's close button) and the webviews.
-        overlays.extend(hover.map(super::webview_panels::over_webviews));
+        overlays.extend(quick_input.map(|widget| div().absolute().top_0().left_0().child(widget).into_any_element()));
+        overlays.extend(context_menu.map(IntoElement::into_any_element));
+        overlays.extend(dialog.map(IntoElement::into_any_element));
+        overlays.extend(action_widget.map(IntoElement::into_any_element));
+        overlays.extend(hover.map(IntoElement::into_any_element));
         overlays
     }
 

@@ -188,11 +188,7 @@ impl Workbench {
                 false => workbench
                     .input_text_command(id, window, cx)
                     .or_else(|| workbench.explorer_undo(id, window, cx))
-                    .or_else(|| workbench.custom_text_editor_undo(id, command, window, cx))
-                    .unwrap_or_else(|| {
-                        workbench.run_in_webview(if id == "editor.action.selectAll" { "selectAll" } else { id }, &[]);
-                        Outcome::done()
-                    }),
+                    .unwrap_or_else(Outcome::done),
             });
         }
         // coreCommands.ts `registerOverwritableCommand`: an extension that registers `type`, as VSCodeVim does, types
@@ -377,15 +373,9 @@ impl Workbench {
         self.commands.register("cursorUndo", |workbench, _, _, cx| workbench.run_cursor_undo(false, cx));
         self.commands.register("cursorRedo", |workbench, _, _, cx| workbench.run_cursor_undo(true, cx));
         self.commands.register("editor.action.clipboardCopyAction", |workbench, args, window, cx| {
-            if workbench.run_in_webview("copy", &args) {
-                return Outcome::done();
-            }
             workbench.copy_to_clipboard(false, window, cx)
         });
         self.commands.register("editor.action.clipboardCutAction", |workbench, args, window, cx| {
-            if workbench.run_in_webview("cut", &args) {
-                return Outcome::done();
-            }
             workbench.copy_to_clipboard(true, window, cx)
         });
         self.commands.register("editor.action.jumpToBracket", |workbench, _, _, cx| {
@@ -475,9 +465,6 @@ impl Workbench {
             Outcome::done()
         });
         self.commands.register("editor.action.clipboardPasteAction", |workbench, args, window, cx| {
-            if workbench.run_in_webview("paste", &args) {
-                return Outcome::done();
-            }
             if !workbench.editor_focus.is_focused(window) {
                 return workbench.input_text_command("editor.action.clipboardPasteAction", window, cx).unwrap_or(Outcome::done());
             }

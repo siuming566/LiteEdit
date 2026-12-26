@@ -7,8 +7,8 @@ use gpui::{Context, Div, Stateful, div, prelude::*, px};
 use serde_json::json;
 
 use super::super::Workbench;
-use super::super::custom_editors::TEXT_EDITOR_ID;
 use super::super::hover::HoverOptions;
+const TEXT_EDITOR_ID: &str = "default";
 use crate::commands::Outcome;
 use crate::editor::OpenEditor;
 
@@ -65,9 +65,7 @@ impl Workbench {
     /// else the text editor's.
     pub(in crate::workbench) fn editor_type_id(&self, editor: &OpenEditor) -> String {
         let path = &editor.document().path;
-        if let Some(tab) = self.host.webview_tabs.get(path) {
-            return tab.view_type.clone();
-        }
+        let _ = path;
         TEXT_EDITOR_ID.to_owned()
     }
 

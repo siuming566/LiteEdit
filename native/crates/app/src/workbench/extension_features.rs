@@ -580,14 +580,8 @@ impl Workbench {
                         .id(("feature-cell", index * columns + column))
                         .when_some(background, |cell, background| cell.bg(background))
                         .child(content)
-                        .on_hover(cx.listener(move |workbench, hovered: &bool, _, cx| {
-                            let Some(editor) = workbench.extension_editors.iter_mut().find(|editor| editor.path == path) else { return };
-                            if *hovered {
-                                editor.hovered_feature_row = Some(index);
-                            } else if editor.hovered_feature_row == Some(index) {
-                                editor.hovered_feature_row = None;
-                            }
-                            cx.notify();
+                        .on_hover(cx.listener(move |_, _: &bool, _, _| {
+                            let _ = (&path, index);
                         })),
                 );
             }

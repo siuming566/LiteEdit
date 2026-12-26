@@ -188,13 +188,10 @@ impl Workbench {
                 let copy_tab = copy.model_id;
                 self.activate_group(target);
                 self.insert_moved_editor(copy);
-                if self.editors.editors.iter().any(|editor| editor.model_id == copy_tab) {
-                    self.copy_custom_text_editor(source_tab, copy_tab, cx);
-                }
+                let _ = (source_tab, copy_tab);
             }
         }
         self.focus_group(target, window, cx);
-        self.resolve_custom_editors(cx);
     }
 
     /// `AbstractCreateEditorGroupAction.run`: a new empty group beside the active one becomes active, focused when

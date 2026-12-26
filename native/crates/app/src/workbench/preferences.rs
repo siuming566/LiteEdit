@@ -122,7 +122,7 @@ impl Workbench {
             } else if workbench.uses_modal_group() {
                 workbench.enter_modal_group(window, cx);
             } else if options.open_to_side {
-                workbench.activate_column(&json!(super::webview_panels::SIDE_GROUP), Some((LAYOUT_SETTINGS_SCHEME, &path)));
+                workbench.activate_column(&json!(super::editor_groups::SIDE_GROUP), Some((LAYOUT_SETTINGS_SCHEME, &path)));
             }
             let uri = crate::editor::uri_value(LAYOUT_SETTINGS_SCHEME, &path);
             if let Err(error) = workbench.try_show_text_document(&uri, &show, window, cx) {
@@ -329,19 +329,12 @@ impl Workbench {
         if options.in_current_group && split_json {
             // `doOpenSplitJSON` selects SplitSettingsEditorInput instead of the custom editor for the resource.
             self.leave_panel_group();
-            self.detach_custom_editors(&crate::editor::uri_value(scheme, &path));
             self.open_text_file(scheme, path, true, window, cx);
         } else if options.in_current_group {
-            let source = self.editors.pane_editor().map(|editor| (self.editors.id, editor.model_id));
-            if source.is_some() && self.custom_editor_for(scheme, &path).is_some() {
-                let resource = crate::editor::uri_value(scheme, &path);
-                return self.open_with_resolver_in_group(&resource, None, json!({ "pinned": true }), source, window, cx);
-            } else {
-                self.open_file_in_active_group(scheme, path, true, window, cx);
-            }
+            self.open_file_in_active_group(scheme, path, true, window, cx);
         } else {
             if options.open_to_side && !self.uses_modal_group() {
-                self.activate_column(&json!(super::webview_panels::SIDE_GROUP), Some((scheme, &path)));
+                self.activate_column(&json!(super::editor_groups::SIDE_GROUP), Some((scheme, &path)));
             }
             self.open_preferences_file(scheme, path, window, cx);
         }

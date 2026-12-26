@@ -21,7 +21,6 @@ mod history_actions;
 mod configuration_resolver;
 mod context_menu;
 mod menu_hide;
-pub mod custom_editors;
 mod problems_quick_fix;
 mod problems_table;
 pub(crate) mod modal_editor_group;
@@ -64,7 +63,6 @@ mod settings_import;
 pub use profiles_editor_view::NEW_WINDOW_PROFILE_SETTING;
 mod explorer_find;
 mod explorer_keyboard;
-mod extension_editor;
 mod extension_features;
 mod extensions_list_view;
 mod workspace_recommendations;
@@ -221,14 +219,6 @@ mod unicode_highlight;
 mod unusual_line_terminators;
 mod tree_view;
 mod file_decorations;
-mod webview_views;
-mod media_preview;
-mod editor_insets;
-mod image_carousel;
-mod release_notes;
-pub(crate) mod webview_panels;
-mod custom_documents;
-mod custom_editor_outline;
 mod url_actions;
 pub(crate) mod url_handler;
 mod workspace_actions;
@@ -486,12 +476,9 @@ pub struct Workbench {
     list_scrolls: list_scroll::ListScrolls,
     pub search_editors: search_editor_view::SearchEditors,
     pub search_editor_widget: search_editor_widget::SearchEditorWidget,
-    pub webview_panels: webview_panels::WebviewPanels,
     /// breadcrumbsControl.ts `_updateEditorTypeControl` per group: computed when the group's active editor (or the
     /// two settings) changes, keyed by that state, never when extensions register editors afterwards.
     editor_type_controls: std::cell::RefCell<HashMap<u32, (String, Option<editor_type_picker::EditorTypes>)>>,
-    /// The previous session's custom editors (contributedCustomEditors.ts memento) until the extensions register theirs.
-    memento_custom_editors: Option<Vec<custom_editors::Contribution>>,
     timeline: timeline_view::TimelineView,
     tree_views: tree_view::TreeViews,
     decorations: std::cell::RefCell<crate::decorations::Decorations>,
@@ -503,9 +490,7 @@ pub struct Workbench {
     pub submenu_ids: HashMap<crate::menus::MenuId, String>,
     /// `PersistedMenuHideState._data`: the toolbar items by menu whose hidden state is not their default.
     hidden_commands: serde_json::Map<String, Value>,
-    webview_views: webview_views::WebviewViews,
     pub extensions_viewlet: extensions_view::ExtensionsViewlet,
-    pub extension_editors: Vec<extension_editor::ExtensionEditor>,
     /// `MenuRegistry`.
     pub menus: Vec<crate::menus::MenuItem>,
     pub(crate) context_menu: Option<context_menu::ContextMenu>,
@@ -640,12 +625,10 @@ impl Render for Workbench {
         self.refresh_selection_highlights(window);
         self.refresh_document_highlights(window, cx);
         self.refresh_outline_pane(cx);
-        self.update_webview_panels(window, cx);
         self.update_diff_editor(cx);
         self.update_diff_symbols(cx);
         self.update_multi_diff_symbols(cx);
         self.update_timeline(cx);
-        self.update_extension_editor_webviews(window, cx);
         self.auto_save_models_changed(cx);
         self.backup_models_changed(cx);
         self.track_dirty_text_files(cx);
@@ -715,12 +698,12 @@ impl Render for Workbench {
             .children(modal_editor)
             .children(profile_icon_picker)
             // The quick input lives in the workbench container, inside the window border as the grid.
-            .children(quick_input.map(|widget| webview_panels::over_webviews(div().absolute().left(px(inset)).top(px(inset)).child(widget))))
-            .children(notifications.map(webview_panels::over_webviews))
-            .children(accessible_view.map(webview_panels::over_webviews))
-            .children(context_menu.map(webview_panels::over_webviews))
-            .children(dialog.map(webview_panels::over_webviews))
-            .children(action_widget.map(webview_panels::over_webviews))
+            .children(quick_input.map(|widget| div().absolute().left(px(inset)).top(px(inset)).child(widget)))
+            .children(notifications)
+            .children(accessible_view)
+            .children(context_menu)
+            .children(dialog)
+            .children(action_widget)
             // Above the editor's deferred content widgets (priority 1), as the debug hover's eye button's "Click to expand".
             .children(hover.map(|hover| gpui::deferred(hover).with_priority(2)))
             .child(self.cross_window_drag(cx))
@@ -904,9 +887,7 @@ impl Workbench {
             list_scrolls: Default::default(),
             search_editors: HashMap::new(),
             search_editor_widget: search_editor_widget::SearchEditorWidget::new(cx),
-            webview_panels: Default::default(),
             editor_type_controls: Default::default(),
-            memento_custom_editors: None,
             timeline: timeline_view::TimelineView::new(cx),
             tree_views: Default::default(),
             decorations: Default::default(),
@@ -915,9 +896,7 @@ impl Workbench {
             submenu_icons: HashMap::new(),
             submenu_ids: HashMap::new(),
             hidden_commands: Default::default(),
-            webview_views: Default::default(),
             extensions_viewlet: extensions_view::ExtensionsViewlet::new(cx),
-            extension_editors: Vec::new(),
             menus: crate::menus::workbench_menus(),
             context_menu: None,
             manage_bounds: Rc::default(),
@@ -1002,9 +981,6 @@ impl Workbench {
         workbench.register_cancel_operation_command();
         workbench.register_large_file_commands();
         workbench.register_workspace_watcher_commands();
-        workbench.register_media_preview_commands();
-        workbench.register_image_carousel_commands();
-        workbench.register_release_notes_commands();
         workbench.register_inspect_tokens_commands();
         workbench.register_word_wrap_commands();
         workbench.register_editor_commands();
@@ -1034,7 +1010,6 @@ impl Workbench {
         workbench.register_editor_navigation_actions();
         workbench.register_editor_move_actions();
         workbench.register_editor_menu_commands();
-        workbench.register_webview_actions();
         workbench.register_history_actions();
         workbench.register_search_editor_actions();
         workbench.register_search_editor_widget_actions();
@@ -1119,14 +1094,9 @@ impl Workbench {
             if auxiliary_windows::window_workbench(window, cx).is_none_or(|owner| owner.entity_id() != entity.entity_id()) {
                 return;
             }
-            // A key a webview's page takes comes back as its `did-keydown` (webview::page_takes_keystroke).
-            if crate::webview::page_takes_keystroke(&event.keystroke, window) {
-                let _ = entity.update(cx, |workbench, _| workbench.cancel_keybinding_repeat());
-                return;
-            }
             let _ = entity.update(cx, |workbench, cx| {
                 workbench.user_activity(cx);
-                let can_repeat = !crate::webview::PAGE_KEY.get() && !event.context_stack.iter().any(|context| context.contains("Webview"));
+                let can_repeat = true;
                 workbench.dispatch_key(&event.keystroke, can_repeat, window, cx)
             });
         })
@@ -1137,7 +1107,6 @@ impl Workbench {
             workbench.store_explorer_view_state();
             workbench.store_editor_view_states();
             workbench.save_editor_part_state();
-                workbench.store_editor_resolver_cache();
             workbench.store_active_side_bar_container();
             workbench.save_named_layout_on_shutdown();
             let restore = workbench.release_kwin_blur_on_quit(&quit_kwin_window, cx);
@@ -1155,7 +1124,7 @@ impl Workbench {
             workbench.extension_locks.dispose(cx);
             workbench.store_explorer_view_state();
             workbench.store_editor_view_states();
-            workbench.store_editor_resolver_cache();
+            workbench.save_editor_part_state();
             workbench.store_active_side_bar_container();
             workbench.save_named_layout_on_shutdown();
         })
@@ -1226,11 +1195,6 @@ impl Workbench {
         if path.to_string_lossy().ends_with(crate::search_editor::SEARCH_EDITOR_EXT) {
             return self.open_search_editor_file(path, pinned, window, cx);
         }
-        if self.custom_editor_for(scheme, &path).is_some() {
-            let options = serde_json::json!({ "pinned": pinned, "preserveFocus": !pinned });
-            drop(self.open_with_resolver(&crate::editor::uri_value(scheme, &path), None, options, window, cx));
-            return;
-        }
         self.open_text_file(scheme, path, pinned, window, cx);
     }
 
@@ -1273,7 +1237,6 @@ impl Workbench {
         for closed in std::mem::take(&mut self.editors.closed) {
             self.remember_closed_editor(closed);
         }
-        self.text_selection.extension_editors_changed(&self.editors);
         self.release_closed_wait_files();
         self.record_navigation(None);
         self.editors.panel_editor_shown = self.output_view_visible() && self.output_editor().is_some();
@@ -1287,7 +1250,6 @@ impl Workbench {
         self.schedule_keybinding_marks(cx);
         self.schedule_unsupported_settings_markers(cx);
         self.update_marker_decorations(None);
-        self.sync_webview_panels();
         self.text_files_editors_changed();
         self.send_host_changes();
         self.code_actions_model_changed(cx);
@@ -1301,7 +1263,6 @@ impl Workbench {
         self.semantic_tokens_model_changed(cx);
         self.refresh_language_status(cx);
         self.auto_lock_group();
-        self.sync_editor_insets();
         self.leave_compact_mode();
         self.save_editor_part_state();
         self.close_auxiliary_windows_of_closed_parts(cx);

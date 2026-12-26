@@ -49,16 +49,7 @@ impl Workbench {
     /// abstractExtensionService.ts `_doStopExtensionHostsWithVeto`: the `onWillStop` listeners veto, a veto asks to
     /// restart anyway; true when the host stopped.
     pub(crate) fn stop_extension_hosts(&mut self, reason: &str, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
-        let mut vetoes = Vec::new();
-        // mainThreadCustomEditors.ts `MainThreadCustomEditorModel` of an editable document.
-        for document in self.webview_panels.custom_editors.documents.iter().filter(|document| document.editable) {
-            let name = uri_parts(&document.resource).ok().and_then(|(_, path)| path.file_name().map(|name| name.to_string_lossy().into_owned())).unwrap_or_default();
-            vetoes.push(crate::nls::localize_args("vs/workbench/api/browser/mainThreadCustomEditors#vetoExtHostRestart", "An extension provided editor for '{0}' is still open that would close otherwise.", &[&name]));
-        }
-        // customTextEditorModel.ts
-        for panel in self.webview_panels.panels.iter().filter(|panel| panel.editor.is_some()) {
-            vetoes.push(crate::nls::localize_args("vs/workbench/contrib/customEditor/common/customTextEditorModel#vetoExtHostRestart", "An extension provided text editor for '{0}' is still open that would close otherwise.", &[&panel.title]));
-        }
+        let mut vetoes: Vec<String> = Vec::new();
         let reason = reason.to_owned();
         cx.spawn_in(window, async move |workbench, cx| {
             let mut reasons: Vec<String> = Vec::new();
@@ -118,7 +109,6 @@ impl Workbench {
         self.language_features = Default::default();
         self.register_builtin_providers();
         self.folding_providers = Default::default();
-        self.dispose_webview_views();
         self.urls.handlers.clear();
         self.urls.openers.clear();
         // MainThreadDiagnostics: `changeAll(owner, [])` for each owner the host used.

@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 
 use super::Workbench;
 use super::keybindings_editor_view::ModalHeader;
-use super::webview_panels::WEBVIEW_PANEL_SCHEME;
 use crate::editor::{MODAL_GROUP, OpenEditor, TextDocument};
 use crate::theme::ThemeKind;
 
@@ -180,8 +179,7 @@ impl Workbench {
             return self.preferences_editor_focused(path, window);
         }
         // A webview editor's keys come from its native view, which GPUI's focus does not see.
-        self.editors.id == MODAL_GROUP
-            && (self.editor_focus.is_focused(window) || self.editors.active().is_some_and(|editor| self.shows_webview(editor)))
+        self.editors.id == MODAL_GROUP && self.editor_focus.is_focused(window)
     }
 
     /// Whether the modal part shows the Settings or Keyboard Shortcuts editor (`path`), which may also be open in a
@@ -270,8 +268,7 @@ impl Workbench {
     /// mediaPlayerEditorInput.ts / appearanceEditor.ts `getModalEditorOptions`: an expanded video or the Appearance
     /// editor never moves to the editor area.
     pub(super) fn modal_can_move_to_editor_area(&self) -> bool {
-        let Some(modal) = self.modal_active_editor() else { return true };
-        !self.webview_panels.panels.iter().any(|panel| panel.media.as_ref().is_some_and(|media| media.expanded) && panel.shows(modal))
+        self.modal_active_editor().is_some()
     }
 
     /// The modal part around the group's active editor.
@@ -299,20 +296,11 @@ impl Workbench {
         let focus = self.editor_focus.clone();
         Some(self.modal_editor_part(header, &focus, window, cx, |workbench, _, _, window, cx| {
             let body = |workbench: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                if let Some(inline) = workbench.editors.active_diff().and_then(|diff| diff.custom.as_ref()).map(|custom| custom.inline) {
-                    return div().flex_1().min_h_0().flex().flex_col().child(workbench.custom_editor_diff_body(inline, window, cx));
-                }
                 let secondary = workbench.side_by_side_secondary(window, cx);
                 let editor = workbench.editors.active().expect("an open modal group has an active editor");
                 // `NoEditorTabsControl` keeps the breadcrumbs (breadcrumbs.enabled) without the tabs.
                 let breadcrumbs = workbench.setting("breadcrumbs.enabled") != json!(false);
                 // An Images Preview (`RequiresModal`) is a webview editor without a resource, so without breadcrumbs; an
-                // expanded video is a custom editor's, with them.
-                if workbench.shows_webview(editor) {
-                    let breadcrumbs = (breadcrumbs && workbench.custom_editor_resource(&editor.document().path).is_some()).then(|| workbench.breadcrumbs(editor, cx));
-                    let shown = (editor.document().scheme.clone(), editor.document().path.clone(), editor.model_id);
-                    return div().flex_1().min_h_0().flex().flex_col().children(breadcrumbs).child(workbench.webview_editor_body(&shown, window, cx));
-                }
                 if let Some(diff) = workbench.editors.active_diff() {
                     return div().flex_1().min_h_0().flex().flex_col().child(workbench.diff_editor_body(diff, diff.modified_editor.as_ref().unwrap_or(editor), window, cx));
                 }
@@ -359,7 +347,6 @@ impl Workbench {
         // for two different sides; a webview input's (an expanded video's) none either.
         let folder = path
             .parent()
-            .filter(|_| !self.is_image_carousel(path) && editor.document().scheme != WEBVIEW_PANEL_SCHEME)
             .map(|folder| crate::quick_input::path_label(folder, self.workspace()))
             .filter(|label| !label.is_empty() && self.editors.side_group().is_none());
         // iconlabel.css `.label-description`: 0.9em at 0.7 opacity (0.95 in light themes), 0.5em after the name.

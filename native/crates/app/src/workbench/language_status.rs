@@ -180,7 +180,7 @@ impl Workbench {
     /// `getLanguageStatus` of the active editor's model: the matching statuses by severity, source and id, the
     /// selector score breaking ties.
     pub(super) fn language_statuses(&self) -> Vec<Status> {
-        let Some(editor) = self.editors.active().filter(|editor| !self.shows_webview(editor) && editor.document().scheme != super::extension_editor::EXTENSION_EDITOR_SCHEME) else {
+        let Some(editor) = self.editors.active() else {
             return Vec::new();
         };
         let uri = editor.document().uri();

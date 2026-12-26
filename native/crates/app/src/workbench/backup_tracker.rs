@@ -18,7 +18,6 @@ use serde_json::{Value, json};
 
 use super::Workbench;
 use super::auto_save::AutoSaveMode;
-use super::custom_documents::CUSTOM_EDITOR_SCHEME;
 use super::lifecycle::ShutdownReason;
 use crate::backups;
 use crate::editor::{OpenEditor, TextDocument, TextModel};
@@ -209,9 +208,8 @@ impl Workbench {
             if !backup.type_id.is_empty() {
                 continue;
             }
-            if backup.resource.scheme == CUSTOM_EDITOR_SCHEME {
-                if let Some(meta) = &backup.meta {
-                    self.restore_custom_document(meta);
+            if backup.resource.scheme == "webview-panel" {
+                if let Some(_meta) = &backup.meta {
                     restored = true;
                 }
                 continue;
@@ -255,7 +253,6 @@ impl Workbench {
             self.editors.activate(index);
         }
         self.editors_changed(cx);
-        self.resolve_custom_editors(cx);
     }
 
     /// Runs from every frame: a changed dirty model schedules its backup, a model no longer dirty (saved, reverted,
@@ -308,8 +305,7 @@ impl Workbench {
             documents.backed_up.remove(&key);
             if let Ok(resource) = serde_json::from_str::<Value>(&key.0) {
                 match kind {
-                    DocumentKind::Custom => self.discard_custom_document_backup(&resource, &key.1),
-                    DocumentKind::Notebook => {}
+                    DocumentKind::Custom | DocumentKind::Notebook => {}
                 }
             }
         }
@@ -341,22 +337,15 @@ impl Workbench {
     /// The dirty documents of `kind`, by key, with their versions.
     fn dirty_documents(&self, kind: DocumentKind) -> Vec<((String, String), u64)> {
         match kind {
-            DocumentKind::Custom => self.webview_panels.custom_editors.documents.iter().filter(|document| document.is_dirty()).map(|document| (document_key(&document.resource, &document.view_type), document.version)).collect(),
-            DocumentKind::Notebook => Vec::new(),
+            DocumentKind::Custom | DocumentKind::Notebook => Vec::new(),
         }
     }
 
     /// The backup of the document at `key`: answers the version it is for, None when it failed or is gone.
-    fn backup_document(&mut self, kind: DocumentKind, key: &(String, String), cx: &mut Context<Self>) -> oneshot::Receiver<Option<u64>> {
-        let found = match kind {
-            DocumentKind::Custom => self.webview_panels.custom_editors.documents.iter().position(|document| document_key(&document.resource, &document.view_type) == *key).map(|index| self.backup_custom_document(index, cx)),
-            DocumentKind::Notebook => None,
-        };
-        found.unwrap_or_else(|| {
-            let (sender, receiver) = oneshot::channel();
-            let _ = sender.send(None);
-            receiver
-        })
+    fn backup_document(&mut self, _kind: DocumentKind, _key: &(String, String), _cx: &mut Context<Self>) -> oneshot::Receiver<Option<u64>> {
+        let (sender, receiver) = oneshot::channel();
+        let _ = sender.send(None);
+        receiver
     }
 
     /// `backupBeforeShutdown` of the custom documents and notebooks not backed up at their version: answers whether

@@ -16,7 +16,6 @@ use super::font_info::EditorFontStyled as _;
 use super::unchanged_regions_view::{PLACEHOLDER_HEIGHT, zero_based};
 use super::{EditorMetrics, LineNumbers, Workbench};
 use crate::workbench::hover::{HoverContent, HoverOptions};
-use crate::workbench::media_preview::media_kind;
 use crate::commands::Outcome;
 use crate::diff_editor::unchanged_regions::UnchangedRegion;
 use crate::diff_editor::{ComputedDiff, CustomDiff, DIFF_DELAY, DIFF_EDITOR_SCHEME, DiffInput, DiffZone, PendingDiff, Side, ZoneContent, ZoneSide, additional_heights, diff_options, next_diff, range_alignment, view_zones};
@@ -177,13 +176,6 @@ impl Workbench {
                     if side.scheme == "file" && workbench.editors.model(&side.scheme, &side.path).is_none() {
                         workbench.try_open_document(uri, &Value::Null, &Value::Null, false, cx)?;
                     }
-                }
-                let custom = workbench.custom_diff_editor_for(&sides.1).filter(|view_type| !workbench.exceeds_max_file_size(view_type, &[(&sides.0.scheme, &sides.0.path), (&sides.1.scheme, &sides.1.path)]));
-                if let Some(view_type) = custom {
-                    return Ok(match media_kind(&view_type) {
-                        Some(kind) => workbench.open_media_preview_diff(kind, &view_type, sides.0, sides.1, label, &options, window, cx),
-                        None => workbench.open_custom_editor(view_type, modified, Some((sides.0, label)), options, window, cx),
-                    });
                 }
                 workbench.show_diff_editor(sides.0, sides.1, label, None, &options, window, cx);
                 Ok(Outcome::done())
@@ -605,10 +597,7 @@ impl Workbench {
         let Some(input) = self.editors.active_diff() else { return Vec::new() };
         let mut actions = Vec::new();
         if input.custom.is_some() {
-            // editor.contribution.ts Reopen as Text, when `activeCustomEditorTextDiff`.
-            if self.active_custom_editor_text_diff() {
-                actions.push((16., "workbench.action.reopenTextEditor", "file-code", "Reopen as Text", true, false));
-            }
+            // Custom editors removed in LiteEdit.
         } else {
             let has_changes = input.diff.as_ref().is_some_and(|diff| !diff.diff.changes.is_empty());
             actions.push((10., "workbench.action.compareEditor.previousChange", "arrow-up", "Previous Change", has_changes, false));
@@ -651,9 +640,7 @@ impl Workbench {
     pub(in crate::workbench) fn insert_diff_editor_context(&self, context: &mut crate::contextkey::KeyContext) {
         let Some(input) = self.editors.active_diff() else { return };
         if let Some(custom) = &input.custom {
-            // webviewEditor.ts `WebviewEditor.ID`, sideBySideEditor.ts `SideBySideEditor.ID`.
             context.insert("activeEditor".into(), json!(if custom.inline { "WebviewEditor" } else { "workbench.editor.sidebysideEditor" }));
-            context.insert("activeCustomEditorTextDiff".into(), json!(self.active_custom_editor_text_diff()));
             return;
         }
         context.insert("activeEditor".into(), json!("workbench.editors.textDiffEditor"));

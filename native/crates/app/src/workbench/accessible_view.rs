@@ -144,8 +144,6 @@ impl Workbench {
                 workbench.show_accessible_view(Provider::Hover(index), true, window, cx);
             } else if let Some(view) = workbench.focused_movable_view(window).filter(|&view| workbench.view_accessibility_help_content(view).is_some()) {
                 workbench.show_accessible_view(Provider::ExtensionHelp(view), true, window, cx);
-            } else if let Some(view_type) = workbench.focused_custom_editor_with_help() {
-                workbench.show_accessible_view(Provider::CustomEditorHelp(view_type), true, window, cx);
             } else {
                 if workbench.editors.active().is_none() {
                     let outcome = workbench.execute_command("workbench.action.files.newUntitledFile", Vec::new(), window, cx);
@@ -275,8 +273,7 @@ impl Workbench {
             (Provider::Comments, _) => String::new(),
             (Provider::Notification(key), _) => self.notification_accessible_content(key)?,
             (Provider::ExtensionHelp(view), _) => self.view_accessibility_help_content(view)?,
-            (Provider::CustomEditorHelp(view_type), _) => self.custom_editor_accessibility_help(view_type)?,
-            (Provider::Notebook, _) => return None,
+            (Provider::CustomEditorHelp(_), _) | (Provider::Notebook, _) => return None,
         };
         if !help {
             return Some((content, Vec::new(), Vec::new()));
@@ -513,12 +510,7 @@ impl Workbench {
             Provider::ExtensionHover => self.show_last_hover(window, cx),
             Provider::Comments => window.focus(&self.editor_focus, cx),
             Provider::ExtensionHelp(view) if self.tree_views.views.iter().any(|contributed| contributed.id == view) => self.open_tree_view(view, true, window, cx),
-            Provider::ExtensionHelp(view) => self.open_webview_view(view, false, window, cx),
-            Provider::CustomEditorHelp(_) => {
-                if let Some(handle) = self.editors.active().and_then(|active| self.webview_panels.panels.iter().find(|panel| panel.custom.is_some() && panel.shows(active))).map(|panel| panel.handle.clone()) {
-                    self.focus_webview_panel(&handle, window, cx);
-                }
-            }
+            Provider::ExtensionHelp(_) | Provider::CustomEditorHelp(_) => {}
             Provider::Notebook => {}
         }
     }

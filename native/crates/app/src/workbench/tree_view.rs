@@ -359,7 +359,7 @@ impl Workbench {
 
     /// The `$setBadge` value of a contributed view (`{ value, tooltip }`).
     pub(super) fn tree_view_badge(&self, id: &str) -> Option<&Value> {
-        self.tree_views.trees.get(id).and_then(|tree| tree.badge.as_ref()).or_else(|| self.webview_view_badge(id))
+        self.tree_views.trees.get(id).and_then(|tree| tree.badge.as_ref())
     }
 
     fn update_tree(&mut self, id: &str, update: impl FnOnce(&mut CustomTree), cx: &mut Context<Self>) {
@@ -602,7 +602,7 @@ impl Workbench {
         let view = self.tree_views.views.iter().find(|view| view.id == id);
         let name = view.map(|view| view.name.clone()).unwrap_or_default();
         if view.is_some_and(|view| view.webview) {
-            return self.webview_view_pane(id, name, window, cx);
+            return super::view_panes::ViewPane { id, title: name, description: None, actions: None, draws_more: false, show_actions: false, body: gpui::div().into_any_element() };
         }
         let focus = self.tree_views.focus[id].clone();
         let empty = CustomTree::default();

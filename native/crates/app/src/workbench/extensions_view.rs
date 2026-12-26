@@ -522,9 +522,8 @@ impl Workbench {
             return Some(extension.clone());
         }
         let viewlet = &self.extensions_viewlet;
-        let from_panes = viewlet.panes.iter().flat_map(|pane| pane.gallery.iter().flatten());
-        let from_editor = self.extension_editors.iter().filter_map(|editor| editor.gallery.as_ref());
-        from_panes.chain(from_editor).find(|gallery| gallery.id.eq_ignore_ascii_case(id)).map(|gallery| self.gallery_extension(gallery, &local))
+        let mut from_panes = viewlet.panes.iter().flat_map(|pane| pane.gallery.iter().flatten());
+        from_panes.find(|gallery| gallery.id.eq_ignore_ascii_case(id)).map(|gallery| self.gallery_extension(gallery, &local))
     }
 
 
@@ -961,7 +960,6 @@ impl Workbench {
             pane.message = pane.empty_message();
             self.extensions_pane_updated(index, false, cx);
         }
-        self.refresh_extension_editors();
         cx.notify();
     }
 

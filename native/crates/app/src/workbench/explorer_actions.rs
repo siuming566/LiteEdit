@@ -390,7 +390,7 @@ impl Workbench {
             let ids = cached.unwrap_or_else(|| {
                 #[cfg(test)]
                 self.explorer.editor_ids_lookups.set(self.explorer.editor_ids_lookups.get() + 1);
-                let ids = self.resource_editors("file", focused, false).into_iter().map(|(id, ..)| id).collect::<Vec<_>>().join(",");
+                let ids = String::new();
                 *self.explorer.available_editor_ids.borrow_mut() = Some((focused.clone(), ids.clone()));
                 ids
             });
@@ -498,8 +498,6 @@ impl Workbench {
     /// `explorer.autoRevealExclude` matches it, and with `true` scrolls a row out of view to the middle (`reveal(item, 0.5)`).
     pub(super) fn reveal_active_file(&mut self) {
         let Some(path) = self.active_editor_primary_path() else { return };
-        // `EditorResourceAccessor.getOriginalUri`: a custom editor or media preview reveals its file.
-        let path = self.webview_resource(&path).unwrap_or(path);
         let auto_reveal = self.setting("explorer.autoReveal");
         if auto_reveal == json!(false) || self.auto_reveal_excluded(&path) {
             return;

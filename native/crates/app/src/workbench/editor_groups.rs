@@ -16,10 +16,10 @@ use serde_json::{Value, json};
 
 use super::Workbench;
 use crate::editor::minimap::MinimapLayoutInfo;
-use super::extension_editor::EXTENSION_EDITOR_SCHEME;
 use super::search_editor_view::SEARCH_EDITOR_SCHEME;
-use super::webview_panels::WEBVIEW_PANEL_SCHEME;
 use crate::commands::Outcome;
+
+pub(super) const SIDE_GROUP: i64 = -2;
 use crate::editor::{MODAL_GROUP, is_panel_group};
 use crate::editor_grid::{Direction, EditorGrid, GridSash, GroupLayout, Orientation, SashId, SerializedNode, SplitSizing, orthogonal};
 use crate::split_view::SashState;
@@ -174,7 +174,7 @@ impl EditorGroups {
 /// Editors that cannot be copied into a new group (`EditorInputCapabilities.Singleton` or not serializable):
 /// a split of one of them makes an empty group.
 pub(super) fn copies_into_split(scheme: &str) -> bool {
-    !matches!(scheme, WEBVIEW_PANEL_SCHEME | SEARCH_EDITOR_SCHEME)
+    !matches!(scheme, SEARCH_EDITOR_SCHEME)
 }
 
 impl Workbench {
@@ -495,20 +495,11 @@ impl Workbench {
 
     /// editorCommands.ts `splitEditor`: a new group beside the active one with a copy of its active editor, focused.
     pub(super) fn split_editor(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
-        let copy = self.editors.active_tab().is_some_and(|tab| {
-            let scheme = &tab.document().scheme;
-            // ExtensionsInput is a Singleton for Split Editor, not the explicit copy-to-group command.
-            scheme != EXTENSION_EDITOR_SCHEME && copies_into_split(scheme)
-        });
+        let copy = self.editors.active_tab().is_some_and(|tab| copies_into_split(&tab.document().scheme));
         let source = self.editors.id;
-        let source_tab = self.editors.active_tab().map(|tab| tab.model_id);
         let group = self.editors.add_group(copy);
-        if let (Some(source_tab), Some(copy_tab)) = (source_tab, self.editors.group_tabs(group).0.first().map(|tab| tab.model_id)) {
-            self.copy_custom_text_editor(source_tab, copy_tab, cx);
-        }
         self.add_to_grid(source, direction, group);
         self.focus_group(group, window, cx);
-        self.resolve_custom_editors(cx);
     }
 
     /// editorActions.ts `CloseEditorsInOtherGroupsAction`: each group closes all its editors in turn (a save prompt
@@ -671,13 +662,7 @@ impl Workbench {
     pub(crate) fn focus_group(&mut self, group: u32, window: &mut Window, cx: &mut Context<Self>) {
         self.activate_group(group);
         self.editors_changed(cx);
-        // editorGroupView.ts `focus` focuses the active pane: a webview editor focuses its webview.
-        // A media diff's active editor is its hidden text editor, which no preview shows over.
-        let webview = self.editors.active().and_then(|editor| self.webview_panels.panels.iter().find(|panel| panel.shows(editor))).or_else(|| self.active_media_panel());
-        match webview.map(|panel| panel.handle.clone()) {
-            Some(handle) => self.focus_webview_panel(&handle, window, cx),
-            None => self.focus_editor_in_its_window(window, cx),
-        }
+        self.focus_editor_in_its_window(window, cx);
     }
 
     /// Focuses the active group's editor in the window that shows the group, which comes to the front when it is

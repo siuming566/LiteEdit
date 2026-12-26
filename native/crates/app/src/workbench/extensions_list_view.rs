@@ -317,9 +317,6 @@ impl Workbench {
                 workbench.extensions_viewlet.focused = Some(key);
                 workbench.extensions_viewlet.selected = Some(key);
                 window.focus(&workbench.extensions_viewlet.list_focus.clone(), cx);
-                if let Some(extension) = workbench.extensions_viewlet.panes.get(key.0).and_then(|pane| pane.extensions.get(key.1)).cloned() {
-                    workbench.open_extension_editor(extension, true, window, cx);
-                }
                 cx.notify();
             }))
             .on_mouse_down(

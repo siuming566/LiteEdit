@@ -637,7 +637,7 @@ impl Workbench {
         #[cfg(test)]
         KEY_CONTEXT_BUILDS.with(|builds| builds.set(builds.get() + 1));
         let mut context = crate::contextkey::KeyContext::new(self.settings.lock().unwrap().configuration.context_keys());
-        context.insert("isEditContextSupported".into(), json!(crate::webview::EDIT_CONTEXT_SUPPORTED));
+        context.insert("isEditContextSupported".into(), json!(false));
         context.extend(self.context_keys.clone());
         // update.ts CONTEXT_UPDATE_STATE.
         context.insert("updateState".into(), json!("disabled"));
@@ -727,11 +727,6 @@ impl Workbench {
             };
             context.insert("activeEditor".into(), json!(pane));
             // contextkeys.ts `applyAvailableEditorIds`; every use reads it as a boolean, so the showing editor's id stands in for the list.
-            // `getAvailableEditorIds`: none while an untitled file's contents belong to its editor (`canSwitchUntitledEditor`).
-            if let Some((_, editor_id)) = self.active_editor_type().filter(|(resource, editor_id)| self.can_switch_untitled_editor(resource, editor_id)) {
-                context.insert("activeEditorAvailableEditorIds".into(), json!(editor_id));
-            }
-            self.webview_editor_context(&mut context);
             self.insert_diff_editor_context(&mut context);
             // diffEditorEditors.ts: set on the side's editor widget focus, cleared on its blur.
             if let Some(diff) = self.editors.active_diff().filter(|diff| diff.custom.is_none()) {

@@ -38,9 +38,7 @@ pub enum Owner {
     Output(Vec<crate::workbench::output_actions::OutputPick>),
     /// The terminal profile picker or rename input.
     /// The `workbench.action.reopenWithEditor` picker.
-    OpenWith(crate::workbench::custom_editors::OpenWithPicker),
-    /// The `imagePreview.selectZoomLevel` picker.
-    ImageZoom,
+    /// `workbench.action.reopenWithEditor` placeholder removed.
     /// `workbench.action.openRecent`: the recently opened entry of each item by handle.
     RecentlyOpened(Vec<Value>),
     /// `workbench.action.switchWindow`: the window of each item by handle.
@@ -122,8 +120,6 @@ impl Workbench {
             Owner::EditorStatus(_) => self.editor_status_event(id, event, window, cx),
             Owner::ResizeColumn(_) => self.resize_column_event(id, event, window, cx),
             Owner::Output(_) => self.output_pick_event(id, event, window, cx),
-            Owner::OpenWith(_) => self.open_with_picker_event(id, event, window, cx),
-            Owner::ImageZoom => self.image_zoom_picker_event(id, event, window, cx),
             Owner::RecentlyOpened(_) => self.recently_opened_event(id, event, window, cx),
             Owner::SwitchWindow(_) => self.switch_window_event(id, event, window, cx),
             Owner::LocalHistoryFiles(_) => self.local_history_files_event(id, event, window, cx),

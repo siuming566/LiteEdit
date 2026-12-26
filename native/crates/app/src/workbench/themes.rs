@@ -572,7 +572,6 @@ impl Workbench {
         for editor in self.editors.all_editors() {
             editor.model.borrow_mut().document.tokens.theme_changed();
         }
-        self.restyle_webviews();
     }
 
     /// `restoreColorTheme`: applies the theme the settings name for the host scheme, without writing it back.

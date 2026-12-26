@@ -566,10 +566,7 @@ fn file_transfer_items(paths: &[PathBuf]) -> (Vec<Value>, Vec<(String, PathBuf)>
         let id = format!("file-{index}");
         let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         // A `File` of an unknown type has the empty type.
-        let mime = match crate::webview::mime_type(path) {
-            "application/unknown" => "",
-            mime => mime,
-        };
+        let mime = "";
         // dataTransfer.ts `createFileDataTransferItemFromFile`: `URI.file(path)`, a native path, not `URI.parse`
         // (a `?`, `#` or drive letter in the path would be a URI part).
         let file_data = json!({ "name": name, "uri": crate::editor::uri_value("file", path), "id": id });

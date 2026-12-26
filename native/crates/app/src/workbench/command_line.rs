@@ -243,8 +243,7 @@ impl Workbench {
                     let selection = json!({ "startLineNumber": line, "startColumn": file.column.unwrap_or(1) });
                     outcomes.push(self.execute_command("_workbench.open", vec![file_uri(&file.path), json!([null, { "pinned": true, "selection": selection }])], window, cx));
                 }
-                (None, Some((resolver_cache, editors_known))) => self.open_startup_file(file.path.clone(), resolver_cache, editors_known, window, cx),
-                (None, None) => self.open_file(file.path.clone(), true, window, cx),
+                (None, _) => self.open_file(file.path.clone(), true, window, cx),
             }
         }
         let Some(marker) = files.wait_marker.clone() else { return };

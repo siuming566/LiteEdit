@@ -62,9 +62,6 @@ impl Workbench {
                 // the render picks up a screen reader that attached (accessibility_frame).
                 let updated = workbench.update(cx, |workbench, cx| {
                     workbench.host_color_scheme_changed(cx);
-                    if workbench.setting("workbench.reduceMotion") == json!("auto") {
-                        workbench.restyle_webviews();
-                    }
                     cx.notify();
                 });
                 if updated.is_err() {

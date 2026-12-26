@@ -44,7 +44,6 @@ use super::Workbench;
 use super::editor_groups::TabBar;
 use super::minimap_view::minimap_info;
 use super::search_editor_view::SEARCH_EDITOR_SCHEME;
-use super::webview_panels::WEBVIEW_PANEL_SCHEME;
 use super::model_events::Cursor;
 use crate::brackets::BracketRange;
 use crate::contextkey::KeyContext;
@@ -121,10 +120,7 @@ impl Workbench {
             })
             .children(self.editor_progress_bar(cx).map(|bar| bar.top(px((self.editor_title_offset(show_tabs) - 2.).max(0.)))))
             .map(|part| match editor.document().scheme.as_str() {
-                // A webview panel's resource has no file system provider, a custom editor's has.
-                WEBVIEW_PANEL_SCHEME if self.custom_editor_resource(&editor.document().path).is_none() => part,
                 super::modal_editor_group::PREFERENCES_EDITOR_SCHEME => part,
-                super::extension_editor::EXTENSION_EDITOR_SCHEME => part.child(self.extension_editor_body(&editor.document().path, window, cx)),
                 // searchEditor.ts draws its query widget where a text editor has its breadcrumbs.
                 SEARCH_EDITOR_SCHEME if editor.document().open_error.is_some() => part,
                 SEARCH_EDITOR_SCHEME => part.child(self.search_editor_query(window, cx)),
@@ -133,24 +129,11 @@ impl Workbench {
                 _ if !breadcrumbs || show_tabs == "single" || self.drawing_compact_part() => part,
                 _ => part.child(self.breadcrumbs(self.active_text_editor_control().unwrap_or(editor), cx).opacity(self.unfocused_editor_opacity(window))),
             });
-        // The editor's borrow and `self`'s mutable ones alternate: each case returns before the next borrows
-        // either. The arms of one match would hold the editor's borrow over every `&mut self` call.
-        if let Some(inline) = self.editors.active_diff().and_then(|diff| diff.custom.as_ref()).map(|custom| custom.inline) {
-            return part.child(self.custom_editor_diff_body(inline, window, cx));
-        }
         if let Some(diff) = self.editors.active_diff() {
             return part.child(self.diff_editor_body(diff, diff.modified_editor.as_ref().unwrap_or(editor), window, cx));
         }
         if editor.document().scheme == super::modal_editor_group::PREFERENCES_EDITOR_SCHEME {
             return part.children(preferences);
-        }
-        if editor.document().scheme == super::extension_editor::EXTENSION_EDITOR_SCHEME {
-            return part;
-        }
-        // A restored webview whose extension is unavailable shows its error (webview_panels.rs).
-        if self.shows_webview(editor) && editor.document().open_error.is_none() {
-            let shown_editor = (editor.document().scheme.clone(), editor.document().path.clone(), editor.model_id);
-            return part.child(self.webview_editor_body(&shown_editor, window, cx));
         }
         if self.editors.active_multi_diff().is_some() {
             return part;
@@ -171,8 +154,7 @@ impl Workbench {
     fn editor_has_breadcrumbs(&self, editor: &OpenEditor) -> bool {
         let document = editor.document();
         let scheme = document.scheme.as_str();
-        !(scheme == WEBVIEW_PANEL_SCHEME && self.custom_editor_resource(&document.path).is_none())
-            && !matches!(scheme, super::extension_editor::EXTENSION_EDITOR_SCHEME | SEARCH_EDITOR_SCHEME | crate::output::OUTPUT_SCHEME | "untitled")
+        !matches!(scheme, SEARCH_EDITOR_SCHEME | crate::output::OUTPUT_SCHEME | "untitled")
             && self.editors.active_multi_diff().is_none()
     }
 
@@ -633,7 +615,7 @@ impl Workbench {
         // `getTitle(Verbosity.LONG)`: a search editor's and a webview's is its name.
         let title = match (self.editors.diffs.get(&editor.model_id), editor.document().scheme.as_str()) {
             (Some(diff), _) => diff.title(|side| crate::quick_input::path_label(crate::editor::split_query(&side.scheme, &side.path).0, None)),
-            (None, SEARCH_EDITOR_SCHEME | WEBVIEW_PANEL_SCHEME | super::extension_editor::EXTENSION_EDITOR_SCHEME | MULTI_DIFF_EDITOR_SCHEME) => self.editor_name(editor),
+            (None, SEARCH_EDITOR_SCHEME | MULTI_DIFF_EDITOR_SCHEME) => self.editor_name(editor),
             // labels.ts: an untitled label's title is its name and its path.
             (None, "untitled") if !editor.text_model().associated_file => match self.untitled_description(editor) {
                 Some(path) => format!("{} \u{2022} {path}", self.editor_name(editor)),
@@ -1082,21 +1064,6 @@ impl Workbench {
         if document.scheme == MULTI_DIFF_EDITOR_SCHEME {
             return self.predefined_file_icon("diff-multiple", line_height, foreground);
         }
-        // `ExtensionsInput.getIcon`.
-        if document.scheme == super::extension_editor::EXTENSION_EDITOR_SCHEME {
-            return self.predefined_file_icon("extensions", line_height, foreground);
-        }
-        // releaseNotesEditor.ts opens its webview with `Codicon.vscode`; the port draws its own logo (port/notes.md, Branding).
-        if self.is_release_notes(&document.path) {
-            return Some(div().flex().items_center().h(px(line_height)).child(gpui::svg().external_path(super::letterpress_path()).size(px(16.)).text_color(foreground)));
-        }
-        if let Some(icon) = self.webview_icon(&document.path) {
-            return Some(div().flex().items_center().h(px(line_height)).child(gpui::img(icon.to_path_buf()).size(px(16.))));
-        }
-        // A custom editor or media preview tab is labeled by its resource (CustomEditorInput), with the file's icon.
-        if let Some(resource) = self.webview_resource(&document.path) {
-            return self.file_icons.as_ref()?.file_icon(&resource, self.languages.language_of(&resource, ""), self.theme.kind, 13., line_height, foreground);
-        }
         self.file_icons.as_ref()?.file_icon(&document.path, &document.language_id, self.theme.kind, 13., line_height, foreground)
     }
 
@@ -1145,7 +1112,7 @@ impl Workbench {
             return ("file".into(), path);
         }
         let document = editor.document();
-        self.custom_editor_resource(&document.path).unwrap_or_else(|| (document.scheme.clone(), document.path.clone()))
+        (document.scheme.clone(), document.path.clone())
     }
 
     /// breadcrumbsModel.ts `_initFilePathInfo`: the path's items as labels, whether the first is relative to a folder or
@@ -1675,7 +1642,6 @@ impl Workbench {
                     .children(self.whitespace_hint_widget(minimap_width, cx))
                     .children(self.define_keybinding_overlay(editor, self.editors.viewport.width + metrics.content_left() + minimap_width, viewport.height, window, cx))
             })
-            .children(self.editor_inset_elements(editor, metrics.content_left()))
             // Last: its hitbox is over the editor's own children, under a workbench overlay.
             .child(self.scrollbars_mouse_over_listener((group, model_id), cx).absolute().inset_0())
     }
@@ -3344,15 +3310,14 @@ impl Workbench {
         if let Some(editor) = self.editors.active().filter(|editor| editor.document().open_error.is_some()) {
             // editorStatus.ts `updateMetadataElement`: a binary editor's size; a placeholder has no text editor entries.
             if let Some(crate::editor::OpenError::Binary(size)) = editor.document().open_error {
-                items.push((super::media_preview::format_size(size), "", "", "status.editor.info"));
+                items.push((crate::liteedit::format_size(size), "", "", "status.editor.info"));
             }
-        } else if let Some(editor) = self.active_text_editor_control().filter(|editor| !self.shows_webview(editor) && !matches!(editor.document().scheme.as_str(), super::extension_editor::EXTENSION_EDITOR_SCHEME | MULTI_DIFF_EDITOR_SCHEME)) {
+        } else if let Some(editor) = self.active_text_editor_control().filter(|editor| editor.document().scheme != MULTI_DIFF_EDITOR_SCHEME) {
             let [selection, indentation, encoding, eol, language] = Self::editor_status_entries(editor, &self.languages);
             // `toEditorWithEncodingSupport` of a MultiDiffEditorInput is null: no encoding entry.
             let encoding = self.editors.active_multi_diff().is_none().then_some(encoding);
             items.extend([selection, indentation].into_iter().chain(encoding).chain([eol, language]));
         }
-        items.extend(self.media_preview_status_entries());
         let prominent = (self.theme.color("statusBarItem.prominentBackground"), self.color("statusBarItem.prominentForeground"));
         let fixed_input = self.editors.active().is_some_and(|editor| editor.document().scheme == SEARCH_EDITOR_SCHEME);
         let items: Vec<_> = items.into_iter().filter(|(_, _, command, _)| !fixed_input || !matches!(*command, "workbench.action.editor.changeEncoding" | "workbench.action.editor.changeLanguageMode")).collect();

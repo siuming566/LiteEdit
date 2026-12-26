@@ -114,7 +114,7 @@ impl Workbench {
                 Some(file) => path_label(&file, None),
                 None => active_editor_short()?,
             },
-            "activeEditorLanguageId" => self.editors.active().filter(|editor| editor.document().scheme != super::webview_panels::WEBVIEW_PANEL_SCHEME)?.document().language_id.clone(),
+            "activeEditorLanguageId" => self.editors.active()?.document().language_id.clone(),
             "activeFolderShort" => self.title_file()?.parent()?.file_name()?.to_string_lossy().into_owned(),
             "activeFolderMedium" => path_label(self.title_file()?.parent()?, workspace),
             "activeFolderLong" => path_label(self.title_file()?.parent()?, None),

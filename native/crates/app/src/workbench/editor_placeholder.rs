@@ -24,7 +24,7 @@ impl Workbench {
             OpenError::TooLarge(size) => (
                 "warning",
                 "editorWarning.foreground",
-                crate::nls::localize_args("vs/workbench/contrib/files/browser/editors/textFileEditor#fileTooLargeForHeapErrorWithSize", "The file is not displayed in the text editor because it is very large ({0}).", &[&super::media_preview::format_size(size)]),
+                crate::nls::localize_args("vs/workbench/contrib/files/browser/editors/textFileEditor#fileTooLargeForHeapErrorWithSize", "The file is not displayed in the text editor because it is very large ({0}).", &[&crate::liteedit::format_size(size)]),
                 &[("Open Anyway", "vs/workbench/common/editor#openLargeFile"), ("Configure Limit", "vs/workbench/common/editor#configureEditorLargeFileConfirmation")],
             ),
             OpenError::NotFound => ("error", "editorError.foreground", crate::nls::localize_key(Some("vs/workbench/contrib/files/browser/editors/textFileEditor#unavailableResourceErrorEditorText"), "The editor could not be opened because the file was not found.").into_owned(), &[("Create File", "vs/workbench/contrib/files/browser/editors/textFileEditor#createFile")]),
@@ -96,8 +96,7 @@ impl Workbench {
             };
         }
         match (error, label) {
-            // binaryFileEditor.ts `openInternal`: the Open With picker; its text editor reopens the file as text.
-            (Some(OpenError::Binary(_)), _) => self.show_open_with_picker(uri, super::custom_editors::TEXT_EDITOR_ID.into(), false, true, window, cx),
+            (Some(OpenError::Binary(_)), _) => {}
             (Some(OpenError::TooLarge(_)), "Open Anyway") => self.reopen_file_editor(&scheme, &path, true, false, cx),
             (Some(OpenError::TooLarge(_)), _) => drop(self.execute_command("workbench.action.openSettings", vec![json!({ "query": "workbench.editorLargeFileConfirmation" })], window, cx)),
             (Some(OpenError::NotFound), _) => {
@@ -109,8 +108,7 @@ impl Workbench {
             (Some(OpenError::Failed), "Try Again") => self.reopen_file_editor(&scheme, &path, false, false, cx),
             (Some(OpenError::Failed | OpenError::Info(_)), "Show Logs") => drop(self.execute_command("workbench.action.showWindowLog", Vec::new(), window, cx)),
             (Some(OpenError::Failed), _) => drop(self.execute_command("workbench.action.showWindowLog", Vec::new(), window, cx)),
-            // `group.openEditor(input)`: a restored webview is resolved again (webview_panels.rs).
-            (Some(OpenError::Info(_)), _) => self.retry_webview_restore(&scheme, &path, cx),
+            (Some(OpenError::Info(_)), _) => {}
             (None, _) => {}
         }
     }

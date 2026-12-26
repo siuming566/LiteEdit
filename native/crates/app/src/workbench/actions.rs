@@ -55,16 +55,15 @@ impl Workbench {
                 // EditorOpener reads a `#L<line>,<column>` fragment as the selection.
                 if !column_and_options[0].is_number() && column_and_options[1].is_null() && resource["fragment"].as_str().is_some_and(|fragment| !fragment.is_empty()) {
                     if let Ok(uri) = crate::uri::Uri::from_json(resource) {
-                        let (selection, uri) = super::opener::extract_selection(uri);
-                        return workbench.open_with_resolver(&uri.to_json(), None, json!({ "selection": selection }), window, cx);
+                        let (_, uri) = super::opener::extract_selection(uri);
+                        workbench.open_file(std::path::PathBuf::from(uri.fs_path()), true, window, cx);
+                        return Outcome::done();
                     }
                 }
-                let mut options = mixin_open_context(rest.get(2), column_and_options[1].clone());
-                if !column_and_options[0].is_null() {
-                    options["position"] = column_and_options[0].clone();
+                if let Ok(uri) = crate::uri::Uri::from_json(resource) {
+                    workbench.open_file(std::path::PathBuf::from(uri.fs_path()), true, window, cx);
                 }
-                let override_id = options["override"].as_str().map(str::to_owned);
-                workbench.open_with_resolver(resource, override_id.as_deref(), options, window, cx)
+                Outcome::done()
             }
             _ => workbench.api_open_editor_resolving(args, window, cx),
         });
@@ -78,20 +77,15 @@ impl Workbench {
                 options["position"] = column.clone();
             }
             let resource = args.first().cloned().unwrap_or(Value::Null);
-            let view_type = args.get(1).and_then(Value::as_str).unwrap_or("default").to_owned();
-            workbench.open_with_resolver(&resource, Some(&view_type), options, window, cx)
-        });
-        self.commands.register("reopenActiveEditorWith", |workbench, args, window, cx| {
-            workbench.reopen_active_editor_with(args.first().and_then(Value::as_str).map(str::to_owned), window, cx)
-        });
-        self.commands.register("workbench.action.reopenWithEditor", |workbench, _, window, cx| workbench.reopen_active_editor_with(None, window, cx));
-        self.commands.register("workbench.action.reopenTextEditor", |workbench, _, window, cx| workbench.reopen_active_editor_with(Some(super::custom_editors::TEXT_EDITOR_ID.to_owned()), window, cx));
-        self.commands.register("explorer.openWith", |workbench, args, window, cx| {
-            if let Some(resource) = workbench.resource_for_command(&args, window) {
-                workbench.show_open_with_picker_for(&resource, window, cx);
+            if let Ok(uri) = crate::uri::Uri::from_json(&resource) {
+                workbench.open_file(std::path::PathBuf::from(uri.fs_path()), true, window, cx);
             }
             Outcome::done()
         });
+        self.commands.register("reopenActiveEditorWith", |_, _, _, _| Outcome::done());
+        self.commands.register("workbench.action.reopenWithEditor", |_, _, _, _| Outcome::done());
+        self.commands.register("workbench.action.reopenTextEditor", |_, _, _, _| Outcome::done());
+        self.commands.register("explorer.openWith", |_, _, _, _| Outcome::done());
         self.commands.register("vscode.open", |workbench, args, window, cx| workbench.execute_command("_workbench.open", args.into_iter().take(1).collect(), window, cx));
         self.commands.register("_workbench.revertAllDirty", |workbench, _, _, cx| {
             for group in workbench.editors.group_ids_mru() {
@@ -538,10 +532,6 @@ impl Workbench {
             "untitled" => {
                 self.revert_untitled(&path, cx);
                 true
-            }
-            super::webview_panels::WEBVIEW_PANEL_SCHEME => {
-                self.revert_custom_document(&path, cx);
-                false
             }
             _ => {
                 if let Err(error) = self.revert_text_file(&scheme, &path, cx) {

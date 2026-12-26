@@ -99,7 +99,7 @@ impl Workbench {
         // that file, not the webview panel's placeholder). shortcut: a custom editor of another scheme keeps its placeholder,
         // and reopening an entry uses the file's default editor, so a custom editor picked with Reopen With reopens in the
         // default one where upstream reopens the same editor; upgrade when the history holds editor inputs.
-        let path = self.webview_resource(&editor.document().path).unwrap_or_else(|| editor.document().path.clone());
+        let path = editor.document().path.clone();
         if self.quick_access.editor_history.entries.first() == Some(&path) || self.history_exclude_matcher()(&path, None) {
             return;
         }

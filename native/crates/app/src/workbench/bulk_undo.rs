@@ -159,13 +159,8 @@ async fn run_element(workbench: &WeakEntity<Workbench>, cx: &mut AsyncWindowCont
     if !runs_on_the_host(&running.work) {
         return workbench.update(cx, |workbench, cx| workbench.run_text_element(service, running, cx)).ok();
     }
-    if let UndoElement::CustomEdit { resource, view_type } = &running.work {
-        let redo = running.direction == Direction::Redo;
-        let receiver = workbench.update(cx, |workbench, cx| workbench.run_custom_document_edit(resource, view_type, redo, cx)).ok()?;
-        let result = match receiver {
-            Some(receiver) => receiver.await.unwrap_or(Ok(Value::Null)),
-            None => Ok(Value::Null),
-        };
+    if let UndoElement::CustomEdit { .. } = &running.work {
+        let result: Result<Value, Value> = Ok(Value::Null);
         let next = workbench.update(cx, |_, _| match result {
             Ok(_) => Ok(service.borrow_mut().finish(running)),
             Err(error) => {

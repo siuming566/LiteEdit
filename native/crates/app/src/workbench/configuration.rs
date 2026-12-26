@@ -274,9 +274,6 @@ impl Workbench {
         if affects(change, exthost::stores::SETTING) || affects(change, exthost::stores::SERVICE_URL_SETTING) {
             self.stores_changed(cx);
         }
-        if affects(change, "workbench.reduceMotion") {
-            self.restyle_webviews();
-        }
         if super::editor_view::cursor_blink::EDITOR_OPTION_NAMES.iter().any(|name| affects(change, &format!("editor.{name}"))) {
             *self.cursor_blink.borrow_mut() = super::editor_view::cursor_blink::CursorBlink::default();
         }

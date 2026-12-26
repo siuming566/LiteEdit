@@ -117,8 +117,6 @@ pub struct HostSync {
     pub search_tabs: HashMap<PathBuf, SearchTab>,
     /// A terminal editor's path and its instance's title (`TerminalEditorInput.getName`).
     pub terminal_tabs: HashMap<PathBuf, String>,
-    /// The webview panels' tabs by their editor's path; no text model backs them.
-    pub webview_tabs: HashMap<PathBuf, WebviewTab>,
     /// The Welcome page's and the Editor Playground's titles by their editor's path (`GettingStartedInput.getName`,
     /// editorWalkThrough.ts `inputOptions.name`); no text model backs them.
     pub walkthrough_tabs: HashMap<PathBuf, String>,
@@ -155,7 +153,7 @@ const CODE_EDITOR_ID: &str = "vs.editor.ICodeEditor:1";
 
 impl HostSync {
     pub fn new(sender: impl Into<WakingSender<HostMessage>>) -> Self {
-        HostSync { sender: sender.into(), documents: Vec::new(), readonly_documents: HashSet::new(), editors: Vec::new(), editor_positions: serde_json::Map::new(), editor_options: HashMap::new(), active_editor: None, visible_lines: None, tabs: vec![(0, Vec::new())], active_group: 0, search_tabs: HashMap::new(), terminal_tabs: HashMap::new(), webview_tabs: HashMap::new(), walkthrough_tabs: HashMap::new(), activations: HashMap::new(), activation_events: HashSet::new(), installed_extensions_registered: false, started: false, configuration_scopes: false, untitled_names_from_content: true, folder_locations_requested: false }
+        HostSync { sender: sender.into(), documents: Vec::new(), readonly_documents: HashSet::new(), editors: Vec::new(), editor_positions: serde_json::Map::new(), editor_options: HashMap::new(), active_editor: None, visible_lines: None, tabs: vec![(0, Vec::new())], active_group: 0, search_tabs: HashMap::new(), terminal_tabs: HashMap::new(), walkthrough_tabs: HashMap::new(), activations: HashMap::new(), activation_events: HashSet::new(), installed_extensions_registered: false, started: false, configuration_scopes: false, untitled_names_from_content: true, folder_locations_requested: false }
     }
 
     pub fn editor_ids(&self) -> &[String] {
@@ -478,14 +476,12 @@ impl HostSync {
         visible
     }
 
-    /// A custom text editor's model stays a document, without a text editor (customTextEditorModel.ts). A webview
-    /// panel's placeholder model is none: the host never gets it.
     pub fn is_document(&self, editor: &OpenEditor) -> bool {
-        self.webview_tabs.get(&editor.document().path).is_none_or(|tab| tab.custom_text) && !is_entry(editor)
+        !is_entry(editor)
     }
 
     fn is_text(&self, editor: &OpenEditor) -> bool {
-        !self.webview_tabs.contains_key(&editor.document().path) && !is_entry(editor) && !is_not_host_editor(editor)
+        !is_entry(editor) && !is_not_host_editor(editor)
     }
 
     /// Tells the host where the cursor of the visible editor moved.
@@ -767,7 +763,7 @@ pub fn tab_id(group: u32, editor: &OpenEditor) -> String {
 }
 
 fn tab_dto(group: u32, editor: &OpenEditor, active: bool, sync: &HostSync) -> Value {
-    let (search_tabs, webview_tabs) = (&sync.search_tabs, &sync.webview_tabs);
+    let search_tabs = &sync.search_tabs;
     let uri = editor.document().uri();
     let label = match editor.document().scheme.as_str() {
         "untitled" => crate::untitled::name(editor, sync.untitled_names_from_content),
@@ -791,18 +787,6 @@ fn tab_dto(group: u32, editor: &OpenEditor, active: bool, sync: &HostSync) -> Va
         tab["label"] = json!(search.label);
         tab["input"] = json!({ "kind": 0 });
         tab["editorId"] = json!(type_id);
-    }
-    // mainThreadEditorTabs.ts: TabInputKind.WebviewEditorInput or CustomEditorInput, its editor id is the view type.
-    if let Some(webview) = webview_tabs.get(&editor.document().path) {
-        let type_id = if webview.custom_resource.is_some() { "workbench.editors.webviewEditor" } else { "workbench.editors.webviewInput" };
-        tab["id"] = json!(format!("{group}~{}-{type_id}-{} ", webview.view_type, editor.document().uri_string()));
-        tab["label"] = json!(webview.label);
-        tab["input"] = match &webview.custom_resource {
-            Some(uri) => json!({ "kind": 6, "viewType": webview.view_type, "uri": uri }),
-            None if !webview.view_type.starts_with("mainThreadWebview-") => json!({ "kind": 0 }),
-            None => json!({ "kind": 7, "viewType": webview.view_type }),
-        };
-        tab["editorId"] = json!(webview.view_type);
     }
     tab
 }
@@ -837,16 +821,6 @@ fn diff_tab_dto(group: u32, editor: &OpenEditor, diff: &DiffInput, active: bool,
 pub struct SearchTab {
     pub label: String,
     pub resource: String,
-}
-
-pub struct WebviewTab {
-    pub label: String,
-    /// `mainThreadWebview-<viewType>`, a custom editor's own view type.
-    pub view_type: String,
-    /// A custom editor's resource.
-    pub custom_resource: Option<Value>,
-    /// A custom text editor, whose tab is its resource's text model.
-    pub custom_text: bool,
 }
 
 

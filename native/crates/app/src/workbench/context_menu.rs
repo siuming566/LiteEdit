@@ -339,7 +339,6 @@ impl Workbench {
     pub(super) fn hide_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(menu) = self.context_menu.take() else { return };
         self.extensions_viewlet.menu_store = None;
-        self.webview_context_menu_hidden();
         // The appearance panel's icon search takes the focus inside the menu.
         if menu.focus.contains_focused(window, cx) {
             match &menu.focus_to_return {

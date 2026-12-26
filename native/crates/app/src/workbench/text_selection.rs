@@ -193,8 +193,6 @@ impl Workbench {
         root.child(drag)
             .on_mouse_down(MouseButton::Left, cx.listener(move |workbench, event: &MouseDownEvent, window, cx| {
                 if workbench.press_text_selection(surface, event, require_hit, cx) && require_hit {
-                    #[cfg(target_os = "windows")]
-                    workbench.release_extension_selection_keyboard(surface);
                     window.blur(cx);
                 }
             }))

@@ -61,8 +61,6 @@ pub enum Accept {
     /// An `edt ` pick: the editor and its group.
     Editor { group: u32, model_id: u32 },
     Symbol(goto_symbol::SymbolTarget),
-    /// A symbol of a custom editor's outline (customEditorOutline.ts).
-    OutlineSymbol(super::custom_editor_outline::OutlineSymbolTarget),
     WorkspaceSymbol(workspace_symbols::WorkspaceSymbol),
     /// A `view ` pick.
     View(views::ViewTarget),
@@ -468,7 +466,7 @@ impl Workbench {
                 if button == 0 {
                     // `forceOpenSideBySide`: SIDE_GROUP, then `TriggerAction.CLOSE_PICKER`.
                     self.hide_quick_input_by_id(id, window, cx);
-                    self.activate_column(&Value::from(super::webview_panels::SIDE_GROUP), Some(("file", &path)));
+                    self.activate_column(&Value::from(super::editor_groups::SIDE_GROUP), Some(("file", &path)));
                     self.open_file_pick(path, false, window, cx);
                     return;
                 }
@@ -545,8 +543,6 @@ impl Workbench {
             Accept::Position(position) => return self.go_to_location(position, in_background, false, window, cx),
             Accept::Editor { group, model_id } => return self.accept_editor_pick(group, model_id, in_background, window, cx),
             Accept::Symbol(target) => return self.go_to_symbol(&target, in_background, false, window, cx),
-            // `outline.reveal(element.element, {}, false, false)`.
-            Accept::OutlineSymbol(target) => return self.reveal_custom_outline_symbol(&target, false, false, window, cx),
             Accept::WorkspaceSymbol(symbol) => return self.open_workspace_symbol(symbol, in_background, window, cx),
             Accept::View(target) => return self.accept_view_pick(target, window, cx),
             Accept::Nothing => return,
