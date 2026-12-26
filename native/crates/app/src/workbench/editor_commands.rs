@@ -189,7 +189,6 @@ impl Workbench {
                     .input_text_command(id, window, cx)
                     .or_else(|| workbench.explorer_undo(id, window, cx))
                     .or_else(|| workbench.custom_text_editor_undo(id, command, window, cx))
-                    .or_else(|| workbench.notebook_undo(id, window, cx))
                     .unwrap_or_else(|| {
                         workbench.run_in_webview(if id == "editor.action.selectAll" { "selectAll" } else { id }, &[]);
                         Outcome::done()

@@ -115,10 +115,6 @@ impl Workbench {
         if scheme == crate::output::OUTPUT_SCHEME {
             return Some(Readonly::Editor);
         }
-        // The interactive window's and REPL editor's lists are read-only (`isReadOnly: true`), their input is not.
-        if scheme == crate::notebook::CELL_SCHEME && self.is_composite_history_cell(path) {
-            return Some(Readonly::Editor);
-        }
         if scheme == "vscode" || scheme == super::local_history_actions::LOCAL_HISTORY_SCHEME || scheme == super::perf_view::PERF_SCHEME || self.file_system_providers.get(scheme) == Some(&true) {
             return Some(Readonly::Provider);
         }
@@ -165,10 +161,6 @@ impl Workbench {
             return Some(Readonly::Editor);
         }
         let editor = self.editors.active()?;
-        // commentReply.ts `setFormBusy`: `readOnly` while an action of the reply's form runs.
-        if editor.document().scheme == super::comments::INPUT_SCHEME && self.comments.forms.iter().any(|form| form.busy.is_some() && editor.document().path == form.path) {
-            return Some(Readonly::Editor);
-        }
         self.readonly(&editor.document().scheme, &editor.document().path)
     }
 

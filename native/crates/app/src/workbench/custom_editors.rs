@@ -234,12 +234,6 @@ impl Workbench {
             }
         };
         match view_type {
-            Some(view_type) if self.is_notebook_type(&view_type) => {
-                if source.is_none() {
-                    self.detach_custom_editors(resource);
-                }
-                self.open_notebook_in_group(resource.clone(), view_type, options, source, window, cx)
-            }
             Some(view_type) => match media_kind(&view_type) {
                 Some(kind) => {
                     self.detach_custom_editors(resource);
@@ -274,7 +268,7 @@ impl Workbench {
     /// in by the diff editor's associations and priorities, None for the text diff editor.
     pub(super) fn custom_diff_editor_for(&self, modified: &Side) -> Option<String> {
         let (view_type, _) = self.default_editor(&modified.scheme, &modified.path, true, true);
-        (view_type != TEXT_EDITOR_ID && !self.is_notebook_type(&view_type)).then_some(view_type)
+        (view_type != TEXT_EDITOR_ID).then_some(view_type)
     }
 
     /// `getDefaultEditorSelection` `conflictingDefault`: without a user association for the resource, more than one
@@ -425,7 +419,7 @@ impl Workbench {
         let mut contributions = self.registered_editor_contributions();
         if contributions.iter().any(|contribution| contribution.when.is_some()) {
             let context = self.resolver_context();
-            contributions.retain(|contribution| crate::walkthroughs::when_holds(contribution.when.as_deref(), &context));
+            contributions.retain(|contribution| contribution.when.as_deref().and_then(crate::contextkey::Expr::deserialize).is_none_or(|when| when.evaluate(&context)));
         }
         contributions
     }
@@ -554,9 +548,6 @@ impl Workbench {
     /// The active editor's resource and the id of the editor showing it (`activeEditor.editorId`): a notebook's type,
     /// a custom editor's view type or the text editor; a webview panel has no resource to reopen.
     pub(super) fn active_editor_type(&self) -> Option<(Value, String)> {
-        if let Some(model) = self.active_notebook_editor().and_then(|editor| self.host.notebooks.model(&editor.notebook)) {
-            return Some((model.uri.clone(), model.view_type.clone()));
-        }
         if let Some(diff) = self.editors.active_diff() {
             let editor_id = diff.custom.as_ref().map_or(TEXT_EDITOR_ID, |custom| custom.view_type.as_str());
             return Some((uri_value(&diff.modified.scheme, &diff.modified.path), editor_id.to_owned()));
@@ -582,7 +573,7 @@ impl Workbench {
         if current == editor_id {
             return Outcome::done();
         }
-        let own_tab = media_kind(editor_id).is_some() || self.is_notebook_type(editor_id);
+        let own_tab = media_kind(editor_id).is_some();
         // editorCommands.ts `reopenEditorWith` of a diff resolves both sides with the editor: a diff again.
         let diff = self.editors.active_diff().filter(|diff| uri_value(&diff.modified.scheme, &diff.modified.path) == *resource).map(|diff| (diff.original.clone(), diff.label.clone()));
         let diff = diff.filter(|_| !own_tab);
@@ -593,10 +584,8 @@ impl Workbench {
             let placement = replaces.map_or(PendingPlacement::Default, |(group, tab)| PendingPlacement::Replace(group, tab));
             return self.queue_custom_editor(editor_id.to_owned(), resource.clone(), diff, options, placement, window, cx);
         }
-        let notebook_dirty = self.active_notebook_editor().and_then(|editor| self.host.notebooks.model(&editor.notebook)).is_some_and(|model| model.dirty);
         let replaced = |editor: &OpenEditor| match editor.document().scheme.as_str() {
             WEBVIEW_PANEL_SCHEME => true,
-            crate::notebook::NOTEBOOK_EDITOR_SCHEME => !notebook_dirty,
             _ => own_tab && !editor.is_dirty(),
         };
         let replaced_at = self.editors.active_index().filter(|&index| diff.is_some() || replaced(&self.editors.editors[index]));
@@ -980,8 +969,7 @@ impl Workbench {
         let index = tabs.iter().position(|editor| editor.model_id == tab).filter(|_| group == active_group || self.editors.group(group).is_some())
             .ok_or_else(|| serialized_error("The editor to replace was closed"))?;
         let previous_tab = active.filter(|active| *active != index).map(|active| tabs[active].model_id);
-        let notebook_dirty = self.host.notebooks.editor(tab).and_then(|editor| self.host.notebooks.model(&editor.notebook)).is_some_and(|model| model.dirty);
-        let may_close = !tabs[index].is_dirty() && !notebook_dirty;
+        let may_close = !tabs[index].is_dirty();
         open.options["pinned"] = json!(true);
         if let Some(column) = self.groups_in_grid_order().iter().position(|id| *id == group) {
             open.options["position"] = json!(column);

@@ -82,7 +82,7 @@ impl Workbench {
 
     /// `AbstractFindController.open`: the widget shows with the last pattern selected, or an open one takes the focus.
     pub(super) fn open_outline_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.outline_pane.status, Status::Ready { .. }) || self.active_notebook_editor().is_some() {
+        if !matches!(self.outline_pane.status, Status::Ready { .. }) {
             return;
         }
         let find = &mut self.outline_pane.find;
@@ -236,9 +236,6 @@ impl Workbench {
         let pane = &self.outline_pane;
         context.insert("listHasSelectionOrFocus".into(), json!(pane.focused.is_some() || !pane.selected.is_empty()));
         let Status::Ready { model_id, outline, .. } = &pane.status else { return };
-        if self.active_notebook_editor().is_some() {
-            return;
-        }
         let rows = self.outline_rows(*model_id, outline);
         let Some(index) = pane.focused.as_deref().and_then(|focused| rows.iter().position(|row| row.id == focused)) else { return };
         let row = &rows[index];

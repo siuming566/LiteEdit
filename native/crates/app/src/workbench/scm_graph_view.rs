@@ -599,7 +599,7 @@ pub(super) fn refs_filter_label(filter: &RefsFilter, filter_refs: &[HistoryItemR
 /// util.ts `getProviderKey`: the provider id, its label and its root uri.
 pub(super) fn provider_key(provider: &Provider) -> String {
     match provider.root_uri.is_object() {
-        true => format!("{}:{}:{}", provider.id, provider.label, crate::notebook::uri_string(&provider.root_uri)),
+        true => format!("{}:{}:{}", provider.id, provider.label, crate::liteedit::uri_string(&provider.root_uri)),
         false => format!("{}:{}", provider.id, provider.label),
     }
 }

@@ -43,18 +43,15 @@ pub enum InputId {
     SettingsValue,
     SettingsListKey,
     SettingsListValue,
-    NotebookFind,
-    NotebookReplace,
     Rename,
     ProfileName,
     IconSelectSearch,
-    CommentsFilter,
     TrustedPath,
     /// One of the custom dialog's inputs (dialog.ts `inputs`).
     Dialog(usize),
 }
 
-const INPUTS: [InputId; 23] = [
+const INPUTS: [InputId; 20] = [
     InputId::QuickInput,
     InputId::Explorer,
     InputId::ExplorerFind,
@@ -71,12 +68,9 @@ const INPUTS: [InputId; 23] = [
     InputId::SettingsValue,
     InputId::SettingsListKey,
     InputId::SettingsListValue,
-    InputId::NotebookFind,
-    InputId::NotebookReplace,
     InputId::Rename,
     InputId::ProfileName,
     InputId::IconSelectSearch,
-    InputId::CommentsFilter,
     InputId::TrustedPath,
 ];
 
@@ -348,9 +342,6 @@ impl Workbench {
             InputId::IconSelectSearch => self.icon_select.picker.as_ref().map_or(&self.user_data_profiles.editor.name_view, |picker| &picker.search_view),
             InputId::SettingsListKey => &self.settings_editor.list.key_view,
             InputId::SettingsListValue => &self.settings_editor.list.value_view,
-            InputId::CommentsFilter => &self.comments.view.filter_view,
-            InputId::NotebookFind => &self.notebook_views.find.find_view,
-            InputId::NotebookReplace => &self.notebook_views.find.replace_view,
             InputId::Rename => &self.rename.view,
             InputId::TrustedPath => &self.trust_editor.path_view,
             InputId::Dialog(index) => self.dialog_input(index).map_or(&self.rename.view, |input| &input.view),
@@ -382,9 +373,6 @@ impl Workbench {
             },
             InputId::SettingsListKey => &mut self.settings_editor.list.key_view,
             InputId::SettingsListValue => &mut self.settings_editor.list.value_view,
-            InputId::CommentsFilter => &mut self.comments.view.filter_view,
-            InputId::NotebookFind => &mut self.notebook_views.find.find_view,
-            InputId::NotebookReplace => &mut self.notebook_views.find.replace_view,
             InputId::Rename => &mut self.rename.view,
             InputId::TrustedPath => &mut self.trust_editor.path_view,
             InputId::Dialog(index) => match self.dialogs.first_mut().and_then(|shown| shown.inputs.get_mut(index)) {
@@ -416,9 +404,6 @@ impl Workbench {
             InputId::IconSelectSearch => self.icon_select.search_focus.as_ref().unwrap_or(&self.settings_editor.value_focus),
             InputId::SettingsListKey => &self.settings_editor.list.key_focus,
             InputId::SettingsListValue => &self.settings_editor.list.value_focus,
-            InputId::CommentsFilter => &self.comments.view.filter_focus,
-            InputId::NotebookFind => &self.notebook_views.find.find_focus,
-            InputId::NotebookReplace => &self.notebook_views.find.replace_focus,
             InputId::Rename => &self.rename.focus,
             InputId::TrustedPath => self.trust_editor.path_focus.as_ref().unwrap_or(&self.rename.focus),
             InputId::Dialog(index) => self.dialog_input(index).map_or(&self.rename.focus, |input| &input.focus),
@@ -447,9 +432,6 @@ impl Workbench {
             InputId::IconSelectSearch => self.icon_select.picker.as_ref().map(|picker| &picker.search),
             InputId::SettingsListKey => Some(&self.settings_editor.list.key),
             InputId::SettingsListValue => Some(&self.settings_editor.list.value),
-            InputId::CommentsFilter => Some(&self.comments.view.filter),
-            InputId::NotebookFind => Some(&self.notebook_views.find.find_input),
-            InputId::NotebookReplace => Some(&self.notebook_views.find.replace_input),
             InputId::Rename => self.rename.widget.as_ref().map(|widget| &widget.input),
             InputId::TrustedPath => self.trust_editor.edit.as_ref().map(|(_, input)| input),
             InputId::Dialog(index) => self.dialog_input(index).map(|input| &input.input),
@@ -551,14 +533,6 @@ impl Workbench {
             }
             InputId::SettingsListKey | InputId::SettingsListValue => {
                 self.edit_settings_list_input(id == InputId::SettingsListKey, edit, cx);
-                Outcome::done()
-            }
-            InputId::CommentsFilter => {
-                self.edit_comments_filter(edit, window, cx);
-                Outcome::done()
-            }
-            InputId::NotebookFind | InputId::NotebookReplace => {
-                self.edit_notebook_find_input(id, edit, cx);
                 Outcome::done()
             }
             InputId::Rename => {
@@ -738,10 +712,6 @@ impl Workbench {
             return;
         }
         if matches!(id, InputId::SettingsListKey | InputId::SettingsListValue) && self.settings_list_input_key(keystroke, window, cx) {
-            cx.stop_propagation();
-            return;
-        }
-        if matches!(id, InputId::NotebookFind | InputId::NotebookReplace) && self.notebook_find_input_key(id, keystroke, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -986,9 +956,6 @@ impl Workbench {
                 InputId::IconSelectSearch => "icon-select-search-text".into(),
                 InputId::SettingsListKey => "settings-list-key-text".into(),
                 InputId::SettingsListValue => "settings-list-value-text".into(),
-                InputId::CommentsFilter => "comments-filter-text".into(),
-                InputId::NotebookFind => "notebook-find-text".into(),
-                InputId::NotebookReplace => "notebook-replace-text".into(),
                 InputId::Rename => "rename-input-text".into(),
                 InputId::TrustedPath => "trusted-path-input-text".into(),
                 InputId::Dialog(index) => ("dialog-input-text", index).into(),

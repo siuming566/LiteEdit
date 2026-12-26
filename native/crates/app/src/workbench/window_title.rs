@@ -138,7 +138,7 @@ impl Workbench {
 
     /// EditorResourceAccessor `getOriginalUri` of the title's editor: a notebook's or custom editor's tab stands for its file.
     fn title_file(&self) -> Option<PathBuf> {
-        let resource = self.active_notebook_resource().or_else(|| self.title_editor().map(|editor| self.breadcrumbs_resource(editor, None)));
+        let resource = self.title_editor().map(|editor| self.breadcrumbs_resource(editor, None));
         resource.filter(|(scheme, _)| scheme == "file").map(|(_, path)| path)
     }
 

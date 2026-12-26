@@ -24,7 +24,6 @@ pub(super) mod font_info;
 pub(super) mod injected_text_view;
 pub(super) mod merge_editor_view;
 pub(super) mod multi_diff_editor_view;
-mod comment_glyph;
 mod css_color;
 pub(super) mod cursor_blink;
 pub(super) mod cursor_glide;
@@ -125,14 +124,10 @@ impl Workbench {
             })
             .children(self.editor_progress_bar(cx).map(|bar| bar.top(px((self.editor_title_offset(show_tabs) - 2.).max(0.)))))
             .map(|part| match editor.document().scheme.as_str() {
-                // The playground's focused snippet is the active editor; the page draws it with the others.
-                _ if self.playground_active() => part.child(self.playground_body(window, cx)),
                 // A webview panel's resource has no file system provider, a custom editor's has.
                 WEBVIEW_PANEL_SCHEME if self.custom_editor_resource(&editor.document().path).is_none() => part,
-                _ if self.active_notebook_resource().is_some_and(|(scheme, _)| scheme == "untitled") => part,
                 super::modal_editor_group::PREFERENCES_EDITOR_SCHEME => part,
                 super::extension_editor::EXTENSION_EDITOR_SCHEME => part.child(self.extension_editor_body(&editor.document().path, window, cx)),
-                super::welcome_page::WALKTHROUGH_SCHEME => part.child(self.walkthrough_editor_body(&editor.document().path, window, cx)),
                 // searchEditor.ts draws its query widget where a text editor has its breadcrumbs.
                 SEARCH_EDITOR_SCHEME if editor.document().open_error.is_some() => part,
                 SEARCH_EDITOR_SCHEME => part.child(self.search_editor_query(window, cx)),
@@ -149,22 +144,16 @@ impl Workbench {
         if let Some(diff) = self.editors.active_diff() {
             return part.child(self.diff_editor_body(diff, diff.modified_editor.as_ref().unwrap_or(editor), window, cx));
         }
-        if self.playground_active() {
-            return part;
-        }
         if editor.document().scheme == super::modal_editor_group::PREFERENCES_EDITOR_SCHEME {
             return part.children(preferences);
         }
-        if matches!(editor.document().scheme.as_str(), super::extension_editor::EXTENSION_EDITOR_SCHEME | super::welcome_page::WALKTHROUGH_SCHEME) {
+        if editor.document().scheme == super::extension_editor::EXTENSION_EDITOR_SCHEME {
             return part;
         }
         // A restored webview whose extension is unavailable shows its error (webview_panels.rs).
         if self.shows_webview(editor) && editor.document().open_error.is_none() {
             let shown_editor = (editor.document().scheme.clone(), editor.document().path.clone(), editor.model_id);
             return part.child(self.webview_editor_body(&shown_editor, window, cx));
-        }
-        if self.editors.active_tab().is_some_and(|tab| tab.document().scheme == crate::notebook::NOTEBOOK_EDITOR_SCHEME) {
-            return part.child(self.notebook_editor_body(window, cx));
         }
         if self.editors.active_multi_diff().is_some() {
             return part;
@@ -186,10 +175,8 @@ impl Workbench {
     fn editor_has_breadcrumbs(&self, editor: &OpenEditor) -> bool {
         let document = editor.document();
         let scheme = document.scheme.as_str();
-        !self.playground_active()
-            && !(scheme == WEBVIEW_PANEL_SCHEME && self.custom_editor_resource(&document.path).is_none())
-            && !self.active_notebook_resource().is_some_and(|(scheme, _)| scheme == "untitled")
-            && !matches!(scheme, super::extension_editor::EXTENSION_EDITOR_SCHEME | super::welcome_page::WALKTHROUGH_SCHEME | SEARCH_EDITOR_SCHEME | crate::output::OUTPUT_SCHEME | "untitled")
+        !(scheme == WEBVIEW_PANEL_SCHEME && self.custom_editor_resource(&document.path).is_none())
+            && !matches!(scheme, super::extension_editor::EXTENSION_EDITOR_SCHEME | SEARCH_EDITOR_SCHEME | crate::output::OUTPUT_SCHEME | "untitled")
             && self.editors.active_multi_diff().is_none()
     }
 
@@ -389,10 +376,7 @@ impl Workbench {
         };
         let breadcrumbs = (breadcrumbs && active_group).then(|| self.inline_breadcrumbs(editor, cx));
         let description = breadcrumbs.is_none().then(|| self.single_tab_description(tab)).flatten();
-        let icon = match matches!(tab.document().scheme.as_str(), crate::notebook::NOTEBOOK_EDITOR_SCHEME | super::welcome_page::WALKTHROUGH_SCHEME) {
-            true => self.document_icon(tab, SINGLE_TAB_TITLE_HEIGHT, foreground),
-            false => self.document_icon(self.editors.tab_model(index), SINGLE_TAB_TITLE_HEIGHT, foreground),
-        };
+        let icon = self.document_icon(self.editors.tab_model(index), SINGLE_TAB_TITLE_HEIGHT, foreground);
         let opacity = if self.theme.kind == ThemeKind::Light { 0.95 } else { 0.7 };
         // singleeditortabscontrol.css: the label starts 20px in.
         let label = div()
@@ -462,7 +446,7 @@ impl Workbench {
         let mut context = std::borrow::Cow::Borrowed(context.get_or_init(|| self.key_context(window)));
         // A notebook's cell editors and a multi diff's file sides keep `editorLangId` in their own scoped context, which
         // the title does not see.
-        if self.active_notebook_editor().is_some() || self.editors.active_multi_diff().is_some() {
+        if self.editors.active_multi_diff().is_some() {
             context.to_mut().remove("editorLangId");
         }
         // A focused comment editor's or peek preview's language is in its own scoped context; the title sees the pane's editor.
@@ -654,7 +638,7 @@ impl Workbench {
         // `getTitle(Verbosity.LONG)`: a search editor's and a webview's is its name.
         let title = match (self.editors.diffs.get(&editor.model_id), editor.document().scheme.as_str()) {
             (Some(diff), _) => diff.title(|side| crate::quick_input::path_label(crate::editor::split_query(&side.scheme, &side.path).0, None)),
-            (None, SEARCH_EDITOR_SCHEME | WEBVIEW_PANEL_SCHEME | super::extension_editor::EXTENSION_EDITOR_SCHEME | super::welcome_page::WALKTHROUGH_SCHEME | MULTI_DIFF_EDITOR_SCHEME) => self.editor_name(editor),
+            (None, SEARCH_EDITOR_SCHEME | WEBVIEW_PANEL_SCHEME | super::extension_editor::EXTENSION_EDITOR_SCHEME | MULTI_DIFF_EDITOR_SCHEME) => self.editor_name(editor),
             // labels.ts: an untitled label's title is its name and its path.
             (None, "untitled") if !editor.text_model().associated_file => match self.untitled_description(editor) {
                 Some(path) => format!("{} \u{2022} {path}", self.editor_name(editor)),
@@ -680,10 +664,6 @@ impl Workbench {
     }
 
     pub(super) fn editor_shows_dirty(&self, tab: &OpenEditor) -> bool {
-        // A notebook tab is its notebook's working copy, not its focused cell's text model.
-        if tab.document().scheme == crate::notebook::NOTEBOOK_EDITOR_SCHEME {
-            return self.host.notebooks.model(&tab.document().path.to_string_lossy()).is_some_and(|model| model.dirty);
-        }
         if let Some(input) = self.editors.multi_diffs.get(&tab.model_id) {
             return self.multi_diff_dirty(input);
         }
@@ -779,12 +759,7 @@ impl Workbench {
                 let opacity = if self.theme.kind == ThemeKind::Light { 0.95 } else { 0.7 };
                 super::icon_label::label_description().debug_selector(move || format!("tab-description-{index}")).opacity(opacity).child(description)
             }));
-        let tab_scheme = self.editors.editors[index].document().scheme.clone();
-        let file_icon = match matches!(tab_scheme.as_str(), crate::notebook::NOTEBOOK_EDITOR_SCHEME | super::welcome_page::WALKTHROUGH_SCHEME) {
-            // A notebook tab's icon is its notebook file's, not the focused cell's; the playground's is its page's.
-            true => self.document_icon(&self.editors.editors[index], 24., foreground),
-            false => self.document_icon(self.editors.tab_model(index), 24., foreground),
-        };
+        let file_icon = self.document_icon(self.editors.tab_model(index), 24., foreground);
         // textFileService.ts decorations: a read-only file's label ends in the lockSmall badge at 0.75 opacity. The
         // iconlabel.css `::after` font-size 90% (11.7px) wins over the decoration rule's 16px, which loads first.
         let lock = readonly.then(|| self.icon("lock-small", 11.7, 11.7, foreground).mt(px(9.5)).ml(px(5.)).opacity(0.75));
@@ -1120,15 +1095,6 @@ impl Workbench {
         if document.scheme == MULTI_DIFF_EDITOR_SCHEME {
             return self.predefined_file_icon("diff-multiple", line_height, foreground);
         }
-        // `ReplEditorInput.getIcon`.
-        if document.scheme == crate::notebook::NOTEBOOK_EDITOR_SCHEME && self.host.notebooks.interactives.iter().any(|interactive| interactive.repl && interactive.notebook == document.path.to_string_lossy()) {
-            return self.predefined_file_icon("debug-line-by-line", line_height, foreground);
-        }
-        // walkThroughPart.css: the playground's `vs_code_editor_walkthrough.md` file icon is code-icon.svg.
-        if document.scheme == super::welcome_page::WALKTHROUGH_SCHEME && self.is_playground(editor) {
-            let icon = self.app_root.join("src/vs/workbench/browser/media/code-icon.svg");
-            return Some(div().flex().items_center().h(px(line_height)).child(gpui::img(icon).size(px(16.))));
-        }
         // `ExtensionsInput.getIcon`.
         if document.scheme == super::extension_editor::EXTENSION_EDITOR_SCHEME {
             return self.predefined_file_icon("extensions", line_height, foreground);
@@ -1179,10 +1145,8 @@ impl Workbench {
         self.breadcrumbs_widget(editor, true, cx).ml(px(13. * 0.45)).h_full().text_color(self.color("breadcrumb.foreground")).when(editor.preview, |crumbs| crumbs.italic())
     }
 
-    /// A notebook editor's breadcrumbs are its notebook's resource and the notebook outline (notebookOutline.ts).
-    pub(super) fn notebook_breadcrumbs_of(&self, editor: &OpenEditor, foreground: Rgba, line_height: f32) -> Option<(PathBuf, Vec<(Option<Div>, String)>)> {
-        let is_notebook = matches!(editor.document().scheme.as_str(), crate::notebook::CELL_SCHEME | crate::notebook::NOTEBOOK_EDITOR_SCHEME);
-        self.notebook_breadcrumbs(foreground, line_height).filter(|_| is_notebook)
+    pub(super) fn notebook_breadcrumbs_of(&self, _editor: &OpenEditor, _foreground: Rgba, _line_height: f32) -> Option<(PathBuf, Vec<(Option<Div>, String)>)> {
+        None
     }
 
     /// The resource the breadcrumbs show: a custom editor's is its resource's (`EditorResourceAccessor.getOriginalUri`).
@@ -1359,8 +1323,7 @@ impl Workbench {
             return self.multi_diff_editor_metrics(editor, window);
         }
         let min_chars = LINE_NUMBERS_MIN_CHARS;
-        // A notebook cell draws with the line height its notebook lays it out with (`notebook_line_height`).
-        let editor_font = if editor.document().scheme == crate::notebook::CELL_SCHEME { self.global_editor_font(window) } else { self.editor_font(editor, window) };
+        let editor_font = self.editor_font(editor, window);
         let mut metrics = EditorMetrics::measure_with_min_chars(window, editor_font, editor.document().lines.len(), self.line_numbers(editor), min_chars);
         // diffEditorEditors.ts `_adjustOptionsForSubEditor`: no folding and no minimap in either side.
         if self.quick_diff_editor_diff(editor).is_some() {
@@ -1372,21 +1335,6 @@ impl Workbench {
             // mergeEditor.ts `applyOptions`: glyphMargin false and lineNumbersMinChars 2 in the inputs and the result.
             metrics = EditorMetrics::measure_with_min_chars(window, editor_font, editor.document().lines.len(), self.line_numbers(editor), 2);
             metrics.glyph_margin = false;
-        } else if self.is_interactive_input(editor) || is_comment_input(editor) {
-            // simpleEditorOptions.ts, simpleCommentEditor.ts: lineDecorationsWidth 0 and no folding; the comment
-            // editor also has no glyph margin (ui-pair steps-comment-reply-editor.json).
-            metrics.decorations_width = 0.;
-            metrics.glyph_margin = !is_comment_input(editor);
-        } else if editor.document().scheme == crate::notebook::CELL_SCHEME {
-            // cellEditorOptions.ts: lineDecorationsWidth 0, only the folding controls.
-            metrics.decorations_width = DECORATIONS_WIDTH - 10.;
-        } else if self.editor_has_comment_threads(editor) {
-            metrics.decorations_width += comment_glyph::reserved_width(true);
-        }
-        // walkThroughPart.ts `getEditorOptions`: lineNumbersMinChars 1.
-        if editor.document().scheme == super::walkthrough_part::SNIPPET_SCHEME && metrics.line_numbers != LineNumbers::Off {
-            let digits = editor.document().lines.len().to_string().len();
-            metrics.line_numbers_width = (metrics.line_numbers_width / LINE_NUMBERS_MIN_CHARS.max(digits) as f32 * digits as f32).round();
         }
         metrics
     }
@@ -1412,13 +1360,6 @@ impl Workbench {
             // outputView.ts `OutputEditor.getConfigurationOverrides`: the Output view's editor hides line numbers.
             _ if self.editors.id == crate::editor::PANEL_GROUP && editor.document().scheme == crate::output::OUTPUT_SCHEME => LineNumbers::Off,
             _ if self.zen_mode_hides_line_numbers() => LineNumbers::Off,
-            // simpleEditorOptions.ts: an interactive window's or REPL editor's input has none.
-            _ if self.is_interactive_input(editor) || is_comment_input(editor) => LineNumbers::Off,
-            // cellEditorOptions.ts: a cell editor's line numbers follow its own `lineNumbers`, else `notebook.lineNumbers`.
-            _ if editor.document().scheme == crate::notebook::CELL_SCHEME => match self.cell_line_numbers(&editor.document().uri_string()) {
-                true => LineNumbers::On,
-                false => LineNumbers::Off,
-            },
             Some("off") => LineNumbers::Off,
             // gotoLineQuickAccess.ts: relative numbers switch to "on" while the picker previews in this editor.
             Some("relative") if self.quick_access.goto_line.as_ref().is_some_and(|state| state.previews(editor.model_id)) => LineNumbers::On,
@@ -1563,7 +1504,6 @@ impl Workbench {
                 if !*hovered {
                     workbench.content_hover_mouse_left(window.mouse_position(), window, cx);
                     workbench.definition_link_mouse_left();
-                    workbench.commenting_hover_moved(None, cx);
                 }
             }))
             // The line's row sets `row_target` first: moves bubble from the row up to the text area.
@@ -1742,7 +1682,6 @@ impl Workbench {
                     }),
             )
             // Thread widgets are view zones: they show in an editor without the focus too (a diff's other side).
-            .children(self.comment_thread_widgets(editor, metrics.content_left(), metrics.char_width, window, cx))
             // Overlay widgets: placed from the editor's right edge whichever side the minimap is on. Each code editor
             // keeps its own find widget open (findController.ts); the other overlays are the focused editor's.
             .children(self.find_widget(self.editors.viewport.width + metrics.content_left() + minimap_width, metrics.content_left(), minimap_width, window, cx))
@@ -2273,10 +2212,8 @@ impl Workbench {
     }
 
     pub(super) fn editor_lines(&self, editor: &OpenEditor, range: Range<usize>, metrics: EditorMetrics, window: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
-        // Of a notebook's cells, the playground's snippets, a (multi) diff's sides or a merge editor's inputs and result
-        // only the focused one has the code editor's focus.
-        let in_cell = editor.document().scheme == crate::notebook::CELL_SCHEME;
-        let stacked = in_cell || editor.document().scheme == super::walkthrough_part::SNIPPET_SCHEME || self.editors.active_diff().is_some() || self.editors.active_multi_diff().is_some() || self.editors.active_merge().is_some();
+        let in_cell = false;
+        let stacked = self.editors.active_diff().is_some() || self.editors.active_multi_diff().is_some() || self.editors.active_merge().is_some();
         // GPUI keeps the focused handle while another app is active, where the DOM blurs the textarea: the cursors hide
         // and stop blinking, the selection and the current line take their inactive colors (viewCursors.ts
         // `onFocusChanged`, selections.css `.focused`, currentLineHighlight.ts `_focused`).
@@ -2345,7 +2282,7 @@ impl Workbench {
         // outputView.ts `OutputEditor.getConfigurationOverrides`: renderLineHighlight none.
         // cellEditorOptions.ts: renderLineHighlightOnlyWhenFocus.
         // simpleEditorOptions.ts: an interactive input's is none.
-        let line_highlight = editor.document().scheme != crate::output::OUTPUT_SCHEME && (!in_cell || focused) && !self.is_interactive_input(editor) && !is_comment_input(editor);
+        let line_highlight = editor.document().scheme != crate::output::OUTPUT_SCHEME;
         let char_width = metrics.char_width;
         let fold_controls = self.fold_controls.opacity(cx.background_executor().now());
         let settings_file = self.edits_settings_file(editor);
@@ -2587,7 +2524,6 @@ impl Workbench {
                 content = content.children(self.marker_line_decorations(editor, index, char_width, &layout));
                 content = content.children(find_matches);
                 content = content.children(self.linked_editing_empty_boxes(editor, index, |column| layout.x(column) * char_width));
-                content = content.children(self.comment_range_highlights(editor, index, char_width, window));
                 // inPlaceReplace.css: .valueSetReplacement only in the light theme (`.monaco-editor.vs`), a 2px outline.
                 if let Some((_, line, columns)) = &editor.value_set_replacement
                     && *line == index
@@ -2812,7 +2748,6 @@ impl Workbench {
                         workbench.drop_files_on_text(index, visible, paths.paths().to_vec(), window, cx);
                     }))
                     .on_mouse_move(cx.listener(move |workbench, event: &MouseMoveEvent, _, cx| {
-                        workbench.commenting_hover_moved(Some((model_id, index)), cx);
                         if !workbench.row_line_active(model_id, index) {
                             return;
                         }
@@ -2853,7 +2788,6 @@ impl Workbench {
                     .child(self.fold_control(index, collapsed, metrics, fold_control_color, fold_controls, cx))
                     // Over the lane: a comment glyph's press is its own, not one on the content (mouseTarget.ts `.cldr`).
                     .children(self.quick_diff_glyph(editor, index, metrics, cx))
-                    .children(self.comment_glyph(editor, index, metrics, cx))
                     .child(content)
                     .children(show_more)
             })
@@ -3223,8 +3157,8 @@ impl Workbench {
     /// decorationsOverviewRuler.ts `_render`, in device pixels: word highlights, matched brackets and find matches in the center lane, the cursor
     /// across all lanes, then the 1px border on the left and top edges.
     /// cellEditorOptions.ts and simpleEditorOptions.ts: no minimap and no overview ruler lanes in a cell or input editor.
-    fn in_cell_editor(&self, editor: &OpenEditor) -> bool {
-        editor.document().scheme == crate::notebook::CELL_SCHEME || self.is_interactive_input(editor)
+    fn in_cell_editor(&self, _editor: &OpenEditor) -> bool {
+        false
     }
 
     /// `editor.scrollBeyondLastLine` with language overrides; false for editors upstream forces off
@@ -3242,7 +3176,7 @@ impl Workbench {
     pub(super) fn editor_scrollbar_sizes(&self, editor: &OpenEditor) -> (f32, f32) {
         let horizontal = self.editor_option(editor, &super::editor_options::SCROLLBAR_HORIZONTAL_SCROLLBAR_SIZE) as f32;
         let peek_owner = self.editors.peek_editors.iter().find(|peek| peek.editor.model_id == editor.model_id).map(|peek| peek.owner);
-        let pinned = matches!(peek_owner, Some(PeekOwner::References | PeekOwner::Hierarchy)) || is_comment_input(editor) || matches!(editor.document().scheme.as_str(), super::walkthrough_part::SNIPPET_SCHEME | crate::notebook::CELL_SCHEME);
+        let pinned = matches!(peek_owner, Some(PeekOwner::References | PeekOwner::Hierarchy));
         if pinned {
             return (VERTICAL_SCROLLBAR_WIDTH, horizontal);
         }
@@ -3253,8 +3187,7 @@ impl Workbench {
     /// `applyOptions` in a merge editor's, walkThroughPart.ts `getEditorOptions` in the playground's editors,
     /// simpleCommentEditor.ts in a comment's, referencesWidget.ts in the peek's, testResultsOutput.ts in a result message's.
     fn minimap_enabled(&self, editor: &OpenEditor) -> bool {
-        let minimap_off_scheme = editor.document().scheme == super::walkthrough_part::SNIPPET_SCHEME;
-        self.editors.active_diff().is_none() && self.editors.active_multi_diff().is_none() && self.editors.active_merge().is_none() && !self.in_cell_editor(editor) && !minimap_off_scheme && !is_comment_input(editor) && editor.peek_preview.is_none() && self.minimap_settings(editor).enabled
+        self.editors.active_diff().is_none() && self.editors.active_multi_diff().is_none() && self.editors.active_merge().is_none() && editor.peek_preview.is_none() && self.minimap_settings(editor).enabled
     }
 
     /// `editorOverviewRuler.background`, else the tokens' default background while the minimap is on the right, so
@@ -3301,9 +3234,8 @@ impl Workbench {
         let [(mut info_lines, info_color), (mut error_lines, error_color)] = self.keybinding_ruler_marks(editor);
         let [(mut marker_info_lines, marker_info), (mut marker_warning_lines, marker_warning), (mut marker_error_lines, marker_error)] = self.marker_ruler_lines(editor);
         let mut quick_diff = self.quick_diff_ruler_lines(editor);
-        let [(mut resolved_lines, resolved), (mut unresolved_lines, unresolved), (mut draft_lines, draft)] = self.comment_ruler_lines(editor);
         let mut decoration_marks = self.text_decoration_ruler_marks(editor);
-        for lines in [&mut highlight_lines, &mut read_lines, &mut write_lines, &mut bracket_lines, &mut range_lines, &mut find_lines, &mut current_find_lines, &mut info_lines, &mut error_lines, &mut marker_info_lines, &mut marker_warning_lines, &mut marker_error_lines, &mut resolved_lines, &mut unresolved_lines, &mut draft_lines] {
+        for lines in [&mut highlight_lines, &mut read_lines, &mut write_lines, &mut bracket_lines, &mut range_lines, &mut find_lines, &mut current_find_lines, &mut info_lines, &mut error_lines, &mut marker_info_lines, &mut marker_warning_lines, &mut marker_error_lines] {
             for (start, end) in lines.iter_mut() {
                 (*start, *end) = editor.view_lines_of(*start, *end);
             }
@@ -3353,9 +3285,6 @@ impl Workbench {
                     (&marker_info_lines, marker_info, (lanes.right_x, lanes.right_width)),
                     (&marker_warning_lines, marker_warning, (lanes.right_x, lanes.right_width)),
                     (&marker_error_lines, marker_error, (lanes.right_x, lanes.right_width)),
-                    (&resolved_lines, resolved, center),
-                    (&unresolved_lines, unresolved, center),
-                    (&draft_lines, draft, center),
                     (&highlight_lines, highlight, center),
                     (&read_lines, read_color, center),
                     (&write_lines, write_color, center),
@@ -3449,66 +3378,12 @@ impl Workbench {
             items.push((crate::nls::localize_key(Some("vs/workbench/browser/parts/editor/editorStatus#inputModeOvertype"), "OVR").into_owned(), "Enable Insert Mode", "editor.action.toggleOvertypeInsertMode", "status.editor.inputMode"));
         }
         let prominent_items = items.len();
-        // A webview, extension, walkthrough or multi diff editor shows no editor status entries.
-        // editorStatusBar.ts `ActiveCellStatus`: a notebook editor shows its active cell (an interactive window's
-        // focused input is its own editor).
-        let interactive_input = self.editors.active().is_some_and(|active| self.is_interactive_input(active));
-        // editorStatusBar.ts `NotebookIndentationStatus`: a notebook's indentation is an entry of its own.
-        let notebook_indentation = |(label, tooltip, command, _)| (label, tooltip, command, "notebook.status.indentation");
-        let notebook_cell = self.active_notebook_editor().filter(|_| !interactive_input).and_then(|editor| Some((editor.focus, self.host.notebooks.model(&editor.notebook)?.cells.len())));
-        if let Some((input, cells)) = self.repl_input_status(window) {
-            // Seen in the reference with the REPL input focused: its end of line only, between the indentation and
-            // active cell entries of the list once it has a cell.
-            let [_, _, _, eol, _] = Self::editor_status_entries(input, &self.languages);
-            match cells {
-                None => items.push(eol),
-                Some((editor, index, count)) => {
-                    if let Some(editor) = editor {
-                        let [_, indentation, ..] = Self::editor_status_entries(editor, &self.languages);
-                        items.push(notebook_indentation(indentation));
-                    }
-                    items.push(eol);
-                    items.push((crate::nls::localize_args("vs/workbench/contrib/notebook/browser/contrib/editorStatusBar/editorStatusBar#notebook.singleActiveCellIndicator", "Cell {0} of {1}", &[&(index + 1).to_string(), &count.to_string()]), "", "notebook.centerActiveCell", "notebook.activeCellStatus"));
-                }
-            }
-        } else if let Some((index, count)) = notebook_cell {
-            // editorStatus.ts: the entries of the cell editor that was `activeCodeEditor` when the notebook editor
-            // became active, then `NotebookIndentationStatus` of the active cell's editor, which a markdown preview
-            // has not.
-            let status_editor = self.notebook_status_editor().map(|editor| Self::editor_status_entries(editor, &self.languages));
-            let [selection, indentation, encoding, eol, language] = match status_editor {
-                Some(entries) => entries.map(Some),
-                None => Default::default(),
-            };
-            items.extend(selection.into_iter().chain(indentation));
-            if let Some(editor) = self.editors.active().filter(|editor| editor.document().scheme == crate::notebook::CELL_SCHEME && self.active_cell_has_editor()) {
-                let [_, indentation, ..] = Self::editor_status_entries(editor, &self.languages);
-                items.push(notebook_indentation(indentation));
-            }
-            items.extend(encoding.into_iter().chain(eol).chain(language));
-            items.push((crate::nls::localize_args("vs/workbench/contrib/notebook/browser/contrib/editorStatusBar/editorStatusBar#notebook.singleActiveCellIndicator", "Cell {0} of {1}", &[&(index + 1).to_string(), &count.to_string()]), "", "notebook.centerActiveCell", "notebook.activeCellStatus"));
-        } else if let Some((input, notebook)) = self.editors.active().filter(|_| interactive_input).zip(self.active_notebook_editor()) {
-            // An interactive window with its input focused: the input's entries (its `activeCodeEditor`), with the
-            // notebook's indentation and active cell entries once it has a cell.
-            let [selection, indentation, encoding, eol, language] = Self::editor_status_entries(input, &self.languages);
-            items.extend([selection, indentation]);
-            let cells = self.host.notebooks.model(&notebook.notebook).map_or(0, |model| model.cells.len());
-            let active_cell = self.host.notebooks.model(&notebook.notebook).and_then(|model| model.cells.get(notebook.focus)).and_then(|cell| self.cell_model(&cell.uri));
-            if let Some(cell) = active_cell {
-                let [_, cell_indentation, ..] = Self::editor_status_entries(cell, &self.languages);
-                items.push(notebook_indentation(cell_indentation));
-            }
-            items.extend([encoding, eol, language]);
-            if cells > 0 {
-                items.push((crate::nls::localize_args("vs/workbench/contrib/notebook/browser/contrib/editorStatusBar/editorStatusBar#notebook.singleActiveCellIndicator", "Cell {0} of {1}", &[&(notebook.focus.min(cells - 1) + 1).to_string(), &cells.to_string()]), "", "notebook.centerActiveCell", "notebook.activeCellStatus"));
-            }
-        } else if let Some(editor) = self.editors.active().filter(|editor| editor.document().open_error.is_some()) {
+        if let Some(editor) = self.editors.active().filter(|editor| editor.document().open_error.is_some()) {
             // editorStatus.ts `updateMetadataElement`: a binary editor's size; a placeholder has no text editor entries.
             if let Some(crate::editor::OpenError::Binary(size)) = editor.document().open_error {
                 items.push((super::media_preview::format_size(size), "", "", "status.editor.info"));
             }
-        } else if let Some(editor) = self.active_text_editor_control().filter(|editor| !self.shows_webview(editor) && !self.playground_active() && !matches!(editor.document().scheme.as_str(), super::extension_editor::EXTENSION_EDITOR_SCHEME | super::welcome_page::WALKTHROUGH_SCHEME | MULTI_DIFF_EDITOR_SCHEME)) {
-            // WalkThroughPart has no `getControl`: its focused snippet gives the status bar no editor entries.
+        } else if let Some(editor) = self.active_text_editor_control().filter(|editor| !self.shows_webview(editor) && !matches!(editor.document().scheme.as_str(), super::extension_editor::EXTENSION_EDITOR_SCHEME | MULTI_DIFF_EDITOR_SCHEME)) {
             let [selection, indentation, encoding, eol, language] = Self::editor_status_entries(editor, &self.languages);
             // `toEditorWithEncodingSupport` of a MultiDiffEditorInput or a MergeEditorInput is null: no encoding entry.
             let encoding = (self.editors.active_multi_diff().is_none() && self.editors.active_merge().is_none()).then_some(encoding);
@@ -3516,9 +3391,7 @@ impl Workbench {
         }
         items.extend(self.media_preview_status_entries());
         let prominent = (self.theme.color("statusBarItem.prominentBackground"), self.color("statusBarItem.prominentForeground"));
-        // A search editor's and a notebook editor's input support neither encodings nor language changes
-        // (toEditorWithEncodingSupport, toEditorWithLanguageSupport).
-        let fixed_input = self.editors.active().is_some_and(|editor| editor.document().scheme == SEARCH_EDITOR_SCHEME) || self.active_notebook_editor().is_some();
+        let fixed_input = self.editors.active().is_some_and(|editor| editor.document().scheme == SEARCH_EDITOR_SCHEME);
         let items: Vec<_> = items.into_iter().filter(|(_, _, command, _)| !fixed_input || !matches!(*command, "workbench.action.editor.changeEncoding" | "workbench.action.editor.changeLanguageMode")).collect();
         let language_index = items.iter().position(|(_, _, command, _)| *command == "workbench.action.editor.changeLanguageMode");
         // languageStatus.ts: the combined entry sits left of the language entry, the pinned ones right of it.
@@ -3693,8 +3566,8 @@ fn cursor_shape(style: &str, x: f32, line_height: f32, char_under: impl FnOnce()
 }
 
 /// A comment's reply or edit editor (simpleCommentEditor.ts).
-fn is_comment_input(editor: &OpenEditor) -> bool {
-    editor.document().scheme == super::comments::INPUT_SCHEME
+fn is_comment_input(_editor: &OpenEditor) -> bool {
+    false
 }
 
 /// The columns the `before` contents at the start of model line `line` take.

@@ -74,7 +74,7 @@ impl Workbench {
     /// `showContent`: one release notes editor, opened in the active group or revealed there with the new notes.
     fn open_release_notes(&mut self, version: &str, text: &str, base: &str, roots: Value, window: &mut Window, cx: &mut Context<Self>) {
         let title = release_notes_title(version);
-        let html = release_notes_page(text, base, self.setting("update.showReleaseNotes") == true, |code, lang| highlight_markdown_code(&self.languages, &self.theme, code, lang), &self.tokens_css());
+        let html = release_notes_page(text, base, self.setting("update.showReleaseNotes") == true, |code, lang| highlight_markdown_code(&self.languages, &self.theme, code, lang), "");
         let options = json!({ "enableScripts": true, "localResourceRoots": roots, "enableCommandUris": ["workbench.action.openSettings"] });
         if let Some(panel) = self.webview_panel_mut(HANDLE) {
             (panel.title, panel.html, panel.content_options) = (title, html, options);

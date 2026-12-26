@@ -594,9 +594,6 @@ impl Workbench {
         if event.id.starts_with(super::editor_insets::INSET_ID_PREFIX) {
             return self.handle_editor_inset_event(event);
         }
-        if let Some(tab) = event.id.strip_prefix(super::notebook_editor::WEBVIEW_ID_PREFIX) {
-            return self.handle_notebook_webview_event(tab.parse().unwrap_or_default(), &event.channel, &event.data, window, cx);
-        }
         let its_menu_open = self.context_menu.is_some() && self.webview_panels.context_menu_panel.as_ref() == Some(&event.id);
         let Some(panel) = self.webview_panel_mut(&event.id) else { return };
         let data = event.data;
@@ -951,7 +948,7 @@ impl Workbench {
         } else {
             let panels = self.webview_panels.panels.iter_mut().filter_map(|panel| panel.webview.as_mut());
             let insets = self.webview_panels.insets.iter_mut().filter_map(|inset| inset.webview.as_mut());
-            panels.chain(insets).chain(self.notebook_views.webviews_mut()).find(|webview| webview.has_keyboard())
+            panels.chain(insets).find(|webview| webview.has_keyboard())
         };
         let Some(webview) = webview else { return false };
         webview.edit_command(command);

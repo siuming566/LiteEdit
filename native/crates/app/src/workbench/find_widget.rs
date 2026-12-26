@@ -163,19 +163,6 @@ impl Workbench {
     pub(super) fn register_find_commands(&mut self) {
         for (id, action) in FIND_COMMANDS {
             self.commands.register(id, move |workbench, _, window, cx| {
-                // notebookFind.ts: in a notebook editor the find actions act on the notebook find.
-                if workbench.notebook_find_target() {
-                    match id {
-                        "actions.find" => workbench.show_notebook_find(false, window, cx),
-                        "editor.action.startFindReplaceAction" => workbench.show_notebook_find(true, window, cx),
-                        "editor.action.nextMatchFindAction" | "editor.action.previousMatchFindAction" if workbench.notebook_find_visible() => {
-                            workbench.notebook_find_move(id == "editor.action.previousMatchFindAction", window, cx)
-                        }
-                        "editor.action.nextMatchFindAction" | "editor.action.previousMatchFindAction" => workbench.show_notebook_find(false, window, cx),
-                        _ => workbench.run_find(window, cx, action),
-                    }
-                    return Outcome::done();
-                }
                 // findController.ts: StartFindReplaceAction does not run on a read-only editor.
                 if id == "editor.action.startFindReplaceAction" && workbench.active_editor_readonly().is_some() {
                     return Outcome::done();
@@ -457,10 +444,6 @@ impl Workbench {
         }
         if id == InputId::ProblemsFilter {
             self.show_problems_filter_history_value(previous, window, cx);
-            return Outcome::done();
-        }
-        if id == InputId::CommentsFilter {
-            self.show_comments_filter_history_value(previous, window, cx);
             return Outcome::done();
         }
         if !matches!(id, InputId::Find | InputId::Replace) {
@@ -752,13 +735,8 @@ impl Workbench {
                 }
             }
         }
-        // A notebook cell's matches come from the notebook find (notebookFindDecorations.ts).
-        let notebook = self.notebook_find_cell_matches(editor);
-        let (matches, highlighted) = match (&notebook, model) {
-            (Some((matches, highlighted)), _) => (matches.as_slice(), *highlighted),
-            (None, Some(model)) => (model.matches.as_slice(), model.highlighted),
-            (None, None) => return (whole_lines, boxes, text_colors),
-        };
+        let Some(model) = model else { return (whole_lines, boxes, text_colors) };
+        let (matches, highlighted) = (model.matches.as_slice(), model.highlighted);
 
         let text = &editor.document().lines[index];
         let tab_size = editor.document().indentation.tab_size;

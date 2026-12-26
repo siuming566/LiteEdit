@@ -76,8 +76,7 @@ impl Workbench {
         true
     }
 
-    fn scratchpad_editor(&self, tab: &OpenEditor) -> bool {
-        let document = tab.document();
-        document.scheme == crate::notebook::NOTEBOOK_EDITOR_SCHEME && self.host.notebooks.model(&document.path.to_string_lossy()).is_some_and(|model| model.scratchpad)
+    fn scratchpad_editor(&self, _tab: &OpenEditor) -> bool {
+        false
     }
 }

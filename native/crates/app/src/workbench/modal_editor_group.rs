@@ -181,7 +181,7 @@ impl Workbench {
         }
         // A webview editor's keys come from its native view, which GPUI's focus does not see.
         self.editors.id == MODAL_GROUP
-            && (self.editor_focus.is_focused(window) || self.notebook_views.list_focus.is_focused(window) || self.editors.active().is_some_and(|editor| self.shows_webview(editor)))
+            && (self.editor_focus.is_focused(window) || self.editors.active().is_some_and(|editor| self.shows_webview(editor)))
     }
 
     /// Whether the modal part shows the Settings or Keyboard Shortcuts editor (`path`), which may also be open in a
@@ -288,16 +288,12 @@ impl Workbench {
                 _ => Some(self.keybindings_editor_widget(window, cx)),
             };
         }
-        let (resource, (json_title, json_command, json_args), uri, notebook_scheme) = self.with_group(MODAL_GROUP, |workbench| {
-            // A notebook's active code editor is a cell. Its tab supplies the notebook label and resource.
-            let tab = workbench.editors.active_tab().expect("an open modal group has an active editor");
-            let notebook = workbench.active_notebook_resource();
-            let editor = if notebook.is_some() { tab } else { workbench.editors.active().unwrap_or(tab) };
+        let (resource, (json_title, json_command, json_args), uri) = self.with_group(MODAL_GROUP, |workbench| {
+            let editor = workbench.editors.active().expect("an open modal group has an active editor");
             let document = editor.document();
-            let path = notebook.as_ref().map_or(document.path.as_path(), |(_, path)| path.as_path());
-            let label = workbench.modal_resource_label(editor, path);
+            let label = workbench.modal_resource_label(editor, document.path.as_path());
             let action = workbench.modal_editor_title_action(&document.scheme, &document.path);
-            (label, action, document.uri(), notebook.map(|(scheme, _)| scheme))
+            (label, action, document.uri())
         });
         let header = ModalHeader { icon: "", title: "", json_title, json_command, json_args, resource: Some(resource), args: vec![uri] };
         let focus = self.editor_focus.clone();
@@ -305,11 +301,6 @@ impl Workbench {
             let body = |workbench: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 if let Some(inline) = workbench.editors.active_diff().and_then(|diff| diff.custom.as_ref()).map(|custom| custom.inline) {
                     return div().flex_1().min_h_0().flex().flex_col().child(workbench.custom_editor_diff_body(inline, window, cx));
-                }
-                if let Some(scheme) = &notebook_scheme {
-                    let tab = workbench.editors.active_tab().expect("a notebook tab");
-                    let breadcrumbs = (scheme != "untitled" && workbench.setting("breadcrumbs.enabled") != false).then(|| workbench.breadcrumbs(tab, cx));
-                    return div().flex_1().min_h_0().flex().flex_col().children(breadcrumbs).child(workbench.notebook_editor_body(window, cx));
                 }
                 let secondary = workbench.side_by_side_secondary(window, cx);
                 let editor = workbench.editors.active().expect("an open modal group has an active editor");

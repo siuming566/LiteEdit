@@ -68,11 +68,6 @@ impl Workbench {
         if let Some(tab) = self.host.webview_tabs.get(path) {
             return tab.view_type.clone();
         }
-        if editor.document().scheme == crate::notebook::NOTEBOOK_EDITOR_SCHEME
-            && let Some(model) = self.host.notebooks.model(&path.to_string_lossy())
-        {
-            return model.view_type.clone();
-        }
         TEXT_EDITOR_ID.to_owned()
     }
 

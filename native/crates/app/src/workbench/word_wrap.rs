@@ -110,8 +110,6 @@ impl Workbench {
         let word_wrap = match editor.word_wrap.toggled {
             Some(true) => "on".to_string(),
             Some(false) => "off".to_string(),
-            // simpleCommentEditor.ts `getEditorOptions`: wordWrap on.
-            None if editor.document().scheme == super::comments::INPUT_SCHEME => "on".to_string(),
             // outputView.ts `getConfigurationOverrides`: the Output view wraps unless `[Log]` sets `editor.wordWrap`.
             None if self.editors.id == crate::editor::PANEL_GROUP && editor.document().scheme == crate::output::OUTPUT_SCHEME => {
                 let log = settings.get_value(Some("[Log]"), &Overrides::default()).unwrap_or(Value::Null);

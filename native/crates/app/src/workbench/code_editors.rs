@@ -71,7 +71,7 @@ impl Workbench {
 
     /// A press on an unfocused code editor of the active tab focuses it (codeEditorWidget.ts: the DOM focus moves).
     pub(super) fn focus_code_editor(&mut self, model_id: u32, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.zone_editor_focus_moved(model_id, window, cx) && !self.editors.focus_multi_diff_side(model_id) && !self.editors.focus_merge_side(model_id) {
+        if !self.editors.focus_multi_diff_side(model_id) && !self.editors.focus_merge_side(model_id) {
             let original = self.editors.active_diff().and_then(|diff| diff.original_editor.as_ref()).is_some_and(|editor| editor.model_id == model_id);
             self.editors.focus_diff_side(original);
         }

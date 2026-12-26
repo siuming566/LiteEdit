@@ -13,7 +13,31 @@ use super::keybindings_editor_view::ModalHeader;
 use crate::commands::Outcome;
 use crate::file_dialog::FileDialog;
 use crate::input_box::InputBox;
-use crate::walkthroughs::{Node, parse_linked_text};
+
+enum Node {
+    Text(String),
+    Link { label: String, href: String, title: Option<String> },
+}
+
+fn parse_linked_text(text: &str) -> Vec<Node> {
+    static LINK: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let regex = LINK.get_or_init(|| regex::Regex::new(r#"(?i)\[([^\]]+)\]\(((?:https?://|command:|file:)[^\)\s]+)(?: (?:"(.+?)"|'(.+?)'))?\)"#).expect("link regex"));
+    let mut nodes = Vec::new();
+    let mut index = 0;
+    for captures in regex.captures_iter(text) {
+        let whole = captures.get(0).expect("match");
+        if whole.start() > index {
+            nodes.push(Node::Text(text[index..whole.start()].to_owned()));
+        }
+        let title = captures.get(3).or(captures.get(4)).map(|title| title.as_str().to_owned());
+        nodes.push(Node::Link { label: captures[1].to_owned(), href: captures[2].to_owned(), title });
+        index = whole.end();
+    }
+    if index < text.len() {
+        nodes.push(Node::Text(text[index..].to_owned()));
+    }
+    nodes
+}
 
 /// `TrustedUriTableVirtualDelegate`.
 const HEADER_ROW_HEIGHT: f32 = 30.;

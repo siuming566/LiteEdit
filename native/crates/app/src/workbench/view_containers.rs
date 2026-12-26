@@ -322,7 +322,7 @@ impl Workbench {
                     workbench.expand_pane(PaneContainer::Explorer, id, cx);
                 }
                 // outlinePane.ts `focus` moves to the tree, which a message hides, so the focus stays where it was.
-                if id == OUTLINE_VIEW && workbench.active_notebook_editor().is_none() && workbench.outline_message().is_some() {
+                if id == OUTLINE_VIEW && workbench.outline_message().is_some() {
                     if let Some(previous_focus) = previous_focus {
                         window.focus(&previous_focus, cx);
                     }

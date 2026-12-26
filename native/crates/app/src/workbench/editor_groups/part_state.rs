@@ -10,7 +10,6 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use super::super::Workbench;
-use super::super::notebooks::{NotebookInput, NotebookRestore};
 use super::super::webview_panels::WEBVIEW_INPUT;
 use super::MAIN_PART;
 use crate::editor_grid::{EditorGrid, Orientation, SerializedNode};
@@ -120,14 +119,9 @@ impl Workbench {
 
     /// `IEditorSerializer.serialize` of one editor; `None` for one that is not restored.
     pub(in crate::workbench) fn serialized_editor(&self, editor: &crate::editor::OpenEditor, untitled: bool) -> Option<Value> {
-        if let Some(notebook) = self.notebook_editor_input(editor) {
-            return Some(notebook);
-        }
         let document = editor.document();
         match document.scheme.as_str() {
             scheme if crate::editor::on_disk(scheme) => Some(json!({ "id": FILE_EDITOR_INPUT, "value": json!({ "resourceJSON": document.uri() }).to_string() })),
-            // `EditorWalkThroughInputSerializer.serialize` is ''.
-            super::super::welcome_page::WALKTHROUGH_SCHEME if self.is_playground(editor) => Some(json!({ "id": PLAYGROUND_INPUT, "value": "" })),
             "untitled" if untitled => {
                 let resource = json!({ "$mid": 1, "scheme": "untitled", "path": document.path.to_string_lossy() });
                 Some(json!({ "id": UNTITLED_EDITOR_INPUT, "value": json!({ "resourceJSON": resource, "modeId": document.language_id }).to_string() }))
@@ -214,12 +208,6 @@ impl Workbench {
         let is_sticky = |index: usize| group["sticky"].as_u64().is_some_and(|sticky| index as u64 <= sticky);
         for (index, editor) in group["editors"].as_array().into_iter().flatten().enumerate() {
             let value: Value = editor["value"].as_str().and_then(|value| serde_json::from_str(value).ok()).unwrap_or_default();
-            // Notebook, interactive and REPL editors resolve their notebook first (notebooks.rs).
-            if let Some(input) = NotebookInput::parse(editor["id"].as_str().unwrap_or_default(), &value) {
-                let preview = group["preview"].as_u64() == Some(index as u64);
-                self.notebook_views.restores.push(NotebookRestore { group: self.editors.id, index, preview, sticky: is_sticky(index), active: active == Some(index as u64), input });
-                continue;
-            }
             let resource = &value["resourceJSON"];
             let path = match resource["scheme"] == "file" {
                 true => resource["path"].is_string().then(|| PathBuf::from(crate::uri::json_fs_path(resource))),
@@ -233,7 +221,6 @@ impl Workbench {
                 },
                 // Its text comes from its backup (backup_tracker.rs `restore_backups`).
                 (Some(UNTITLED_EDITOR_INPUT), Some(path)) => crate::editor::TextDocument::untitled(&path, "", value["modeId"].as_str(), &self.languages, &self.settings.lock().unwrap()),
-                (Some(PLAYGROUND_INPUT), _) => self.new_playground_document(),
                 (Some(WEBVIEW_INPUT), _) => match self.restore_webview_editor(&value) {
                     Some(document) => document,
                     None => continue,

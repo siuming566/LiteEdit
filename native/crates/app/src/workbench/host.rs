@@ -235,9 +235,6 @@ impl Workbench {
             let document = editor.document();
             match document.scheme.as_str() {
                 "file" => Some(document.path.clone()),
-                crate::notebook::NOTEBOOK_EDITOR_SCHEME | crate::notebook::CELL_SCHEME => {
-                    self.active_notebook_resource().filter(|(scheme, _)| scheme == "file").map(|(_, path)| path)
-                }
                 _ => None,
             }
         });

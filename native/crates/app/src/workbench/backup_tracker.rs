@@ -20,7 +20,6 @@ use super::Workbench;
 use super::auto_save::AutoSaveMode;
 use super::custom_documents::CUSTOM_EDITOR_SCHEME;
 use super::lifecycle::ShutdownReason;
-use super::notebooks::NotebookInput;
 use crate::backups;
 use crate::editor::{OpenEditor, TextDocument, TextModel};
 use crate::uri::Uri;
@@ -207,19 +206,6 @@ impl Workbench {
         let mut restored = false;
         for path in backups::list(&home) {
             let Some(backup) = backups::resolve(&path) else { continue };
-            if let Some(view_type) = crate::notebook::view_type_of_working_copy(&backup.type_id) {
-                self.restore_notebook_backup(backup.resource.to_json(), view_type.to_owned(), window, cx);
-                continue;
-            }
-            if crate::notebook::repl_notebook_type_of_working_copy(&backup.type_id).is_some() {
-                self.restore_window_backup(NotebookInput::Repl { resource: backup.resource.to_json(), label: None }, window, cx);
-                continue;
-            }
-            if backup.type_id == crate::notebook::working_copy_type_id(super::interactive::VIEW_TYPE) {
-                let input = super::interactive::input_uri(&backup.resource.path);
-                self.restore_window_backup(NotebookInput::Interactive { resource: backup.resource.to_json(), input, name: None }, window, cx);
-                continue;
-            }
             if !backup.type_id.is_empty() {
                 continue;
             }
@@ -323,7 +309,7 @@ impl Workbench {
             if let Ok(resource) = serde_json::from_str::<Value>(&key.0) {
                 match kind {
                     DocumentKind::Custom => self.discard_custom_document_backup(&resource, &key.1),
-                    DocumentKind::Notebook => self.discard_notebook_backup(&resource, &key.1),
+                    DocumentKind::Notebook => {}
                 }
             }
         }
@@ -356,8 +342,7 @@ impl Workbench {
     fn dirty_documents(&self, kind: DocumentKind) -> Vec<((String, String), u64)> {
         match kind {
             DocumentKind::Custom => self.webview_panels.custom_editors.documents.iter().filter(|document| document.is_dirty()).map(|document| (document_key(&document.resource, &document.view_type), document.version)).collect(),
-            // workingCopyBackupTracker.ts backs up dirty working copies and modified scratchpads.
-            DocumentKind::Notebook => self.host.notebooks.models.iter().filter(|model| model.dirty || (model.scratchpad && model.modified)).map(|model| (document_key(&model.uri, &model.view_type), model.version_id)).collect(),
+            DocumentKind::Notebook => Vec::new(),
         }
     }
 
@@ -365,7 +350,7 @@ impl Workbench {
     fn backup_document(&mut self, kind: DocumentKind, key: &(String, String), cx: &mut Context<Self>) -> oneshot::Receiver<Option<u64>> {
         let found = match kind {
             DocumentKind::Custom => self.webview_panels.custom_editors.documents.iter().position(|document| document_key(&document.resource, &document.view_type) == *key).map(|index| self.backup_custom_document(index, cx)),
-            DocumentKind::Notebook => serde_json::from_str::<Value>(&key.0).ok().map(|uri| self.backup_notebook(&crate::notebook::uri_string(&uri), cx)),
+            DocumentKind::Notebook => None,
         };
         found.unwrap_or_else(|| {
             let (sender, receiver) = oneshot::channel();

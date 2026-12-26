@@ -415,7 +415,7 @@ impl Workbench {
                 .detach();
             }
             StatusPick::Language(language_id) => self.set_active_language(&language_id, cx),
-            StatusPick::CellLanguage { notebook, handle, language } => self.accept_cell_language(&notebook, handle, language, window, cx),
+            StatusPick::CellLanguage { .. } => {}
             StatusPick::ConfigureFileAssociation => self.show_file_association_picker(window, cx),
             StatusPick::ConfigureLanguageSettings => {
                 let Some(editor) = self.editors.active() else { return };

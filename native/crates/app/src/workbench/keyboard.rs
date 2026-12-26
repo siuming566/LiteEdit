@@ -663,22 +663,6 @@ impl Workbench {
         // shortcut: only the text editor's and a webview editor's focus count, not the notebook list, tabs or breadcrumbs; follow focused_part when a binding needs them.
         context.insert("editorAreaFocus".into(), context["editorFocus"].clone());
         context.insert("textInputFocus".into(), json!(editor_focused));
-        // simpleCommentEditor.ts `ctxCommentEditorFocused`.
-        let comment_editor = self.editors.active().is_some_and(|editor| editor.document().scheme == super::comments::INPUT_SCHEME);
-        context.insert("commentEditorFocused".into(), json!(editor_focused && comment_editor));
-        // codeEditorWidget.ts `editorSimpleInput`: the comment reply editor is the port's one `isSimpleWidget` code
-        // editor (simpleCommentEditor.ts).
-        context.insert("editorSimpleInput".into(), json!(editor_focused && comment_editor));
-        // commentThreadWidget.ts `CommentContextKeys.commentFocused`: the focus is in a thread's comments.
-        context.insert("commentFocused".into(), json!(self.comments.thread_focus.is_focused(window)));
-        // walkThroughPart.ts WALK_THROUGH_FOCUS: the page's content element, not one of its editors, has the focus.
-        if self.playground_focused(window) {
-            context.insert("interactivePlaygroundFocus".into(), json!(true));
-        }
-        // gettingStarted.ts `inWelcomeContext`, set in the page's scoped context: the Welcome page has the focus.
-        if self.welcome_page_focused(window) {
-            context.insert("inWelcome".into(), json!(true));
-        }
         if editor_focused {
             // contextkeys.ts `InputFocusedContext`: the editor's textarea is an editable element.
             context.insert("inputFocus".into(), json!(true));
@@ -714,7 +698,6 @@ impl Workbench {
         self.word_wrap_context(&mut context);
         self.action_widget_context(&mut context);
         self.problems_context(window, &mut context);
-        self.comments_filter_context(window, &mut context);
         self.view_containers_context(&mut context);
         self.refactor_preview_context(&mut context);
         self.modal_group_context(window, &mut context);
@@ -741,9 +724,6 @@ impl Workbench {
             // The merge result's path is navigable without adding outline work to key dispatch.
             context.insert("breadcrumbsHasSymbols".into(), json!(breadcrumbs_possible && self.editors.active_merge().is_none() && !self.breadcrumb_symbols(editor).is_empty()));
             let pane = match editor.document().scheme.as_str() {
-                _ if self.playground_active() => "workbench.editor.walkThroughPart",
-                super::welcome_page::WALKTHROUGH_SCHEME => "gettingStartedPage",
-                _ if self.active_notebook_editor().is_some() => "workbench.editor.notebook",
                 // editor.contribution.ts: `TextResourceEditor` shows `UntitledTextEditorInput`.
                 "untitled" => "workbench.editors.textResourceEditor",
                 // textfiles.ts `TEXT_FILE_EDITOR_ID`.
@@ -788,7 +768,6 @@ impl Workbench {
             self.parameter_hints_context(&mut context);
             self.code_actions_context(&mut context);
             self.paste_edits_context(&mut context);
-            self.commenting_context(&mut context);
             self.code_lens_context(&mut context);
             self.standalone_color_picker_context(&mut context, window);
             self.inline_completions_context(&mut context);
@@ -829,22 +808,7 @@ impl Workbench {
             context.insert("resourceScheme".into(), json!(resource.scheme));
             context.insert("resourceFilename".into(), json!(path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default()));
             context.insert("resourceExtname".into(), json!(path.extension().map(|ext| format!(".{}", ext.to_string_lossy())).unwrap_or_default()));
-            // A notebook editor's resource keys are its notebook's (ResourceContextKey of the editor input), not a cell's.
-            if let Some((scheme, path)) = self.active_notebook_resource() {
-                context.insert("isFileSystemResource".into(), json!(crate::editor::on_disk(&scheme)));
-                context.insert("resource".into(), json!(crate::editor::uri_string(&scheme, &path)));
-                context.insert("resourceScheme".into(), json!(scheme));
-                context.insert("resourceFilename".into(), json!(path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default()));
-                context.insert("resourceExtname".into(), json!(path.extension().map(|ext| format!(".{}", ext.to_string_lossy())).unwrap_or_default()));
-                context.insert("resourceLangId".into(), json!(self.languages.guess_language(&path, "")));
-                self.notebook_context(editor, editor_focused, window, &mut context);
-            }
         }
-        // notebookEditorServiceImpl.ts: `mostRecentReplEditor` and `interactiveWindowOpen` are global.
-        if let Some(repl) = &self.host.notebooks.most_recent_repl {
-            context.insert("mostRecentReplEditor".into(), json!(repl));
-        }
-        context.insert("interactiveWindowOpen".into(), json!(self.host.notebooks.interactive_window_open));
         self.quick_input_context(window, &mut context);
         match self.side_bar_view {
             SideBarView::Explorer => self.explorer_context(window, &mut context),
@@ -858,8 +822,7 @@ impl Workbench {
         }
         self.open_editors_context(window, &mut context);
         self.outline_context(window, &mut context);
-        // After the side bar's keys, whose list is not focused: the notebook's cell list (notebookCellList.ts) and the breadcrumbs picker are lists.
-        if self.notebook_views.list_focus.is_focused(window) || self.breadcrumbs.picker.as_ref().is_some_and(|picker| picker.focus.is_focused(window)) {
+        if self.breadcrumbs.picker.as_ref().is_some_and(|picker| picker.focus.is_focused(window)) {
             context.insert("listFocus".into(), json!(true));
         }
         self.scm_key_context(window, &mut context);

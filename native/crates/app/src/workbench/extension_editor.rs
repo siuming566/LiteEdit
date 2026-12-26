@@ -207,7 +207,7 @@ impl Workbench {
         let active = self.editors.active().filter(|editor| editor.document().scheme == EXTENSION_EDITOR_SCHEME).map(|editor| editor.document().path.clone());
         let covered = self.extension_editor_webview_covered();
         let styles = self.extension_markdown_styles();
-        let tokens_css = self.tokens_css();
+        let tokens_css = String::new();
         let theme_styles = self.webview_theme_styles();
         let events = self.webview_events(window, cx);
         let pre = webview::pre_dir(&self.app_root);

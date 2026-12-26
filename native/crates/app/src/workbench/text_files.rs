@@ -119,10 +119,6 @@ impl Workbench {
             Outcome::done()
         });
         self.commands.register("workbench.action.files.saveAs", |workbench, args, _, cx| {
-            if let Some(key) = workbench.active_notebook_editor().map(|editor| editor.notebook.clone()) {
-                let saved = workbench.save_notebook_as(&key, cx);
-                return when_saved(vec![saved], |_| Value::Null, cx);
-            }
             // The editor a tab menu passes, else the active one.
             let Some(editor) = workbench.context_editor(&args).map(|index| workbench.editors.tab_model(index)) else { return Outcome::done() };
             let (scheme, path) = (editor.document().scheme.clone(), editor.document().path.clone());
@@ -1258,8 +1254,6 @@ impl Workbench {
     pub(super) fn restore_editor_view_states(&mut self) {
         let stored = self.workspace_storage.lock().unwrap().get(view_state::STORAGE_KEY).map(str::to_owned);
         self.editors.view_states = stored.map(|raw| ViewStates::from_memento(&raw)).unwrap_or_default();
-        self.load_notebook_view_states();
-        self.load_playground_view_states();
     }
 
     /// `saveState` on shutdown: the open file editors' view states, then the memento.
@@ -1271,7 +1265,5 @@ impl Workbench {
         self.editors.editors = editors;
         let memento = self.editors.view_states.to_memento();
         self.workspace_storage.lock().unwrap().set(view_state::STORAGE_KEY, memento);
-        self.store_notebook_view_states();
-        self.store_playground_view_states();
     }
 }

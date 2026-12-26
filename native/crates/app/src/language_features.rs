@@ -155,10 +155,7 @@ impl LanguageFeatures {
     }
 
     fn scored(&self, method: &str, candidate: &Candidate, skip_exclusive: bool) -> Vec<(u32, &Registration)> {
-        // `_matchScore` scores with `shouldSynchronizeModel`. The Welcome page and the Editor Playground are no model
-        // of the host (`host_sync.rs` `is_entry`), so only a provider with `hasAccessToAllModels` matches them: an
-        // extension's would fail with "Unable to retrieve document".
-        let synchronized = candidate.uri["scheme"] != crate::workbench::welcome_page::WALKTHROUGH_SCHEME;
+        let synchronized = true;
         let mut scored: Vec<(u32, &Registration)> = Vec::new();
         for registration in self.registrations.iter().filter(|registration| registration.method == method) {
             let value = score(&registration.selector, candidate.uri, candidate.language, synchronized);

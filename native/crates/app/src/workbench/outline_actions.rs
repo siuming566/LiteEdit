@@ -111,13 +111,6 @@ impl Workbench {
 
     /// `tree.collapseAll` and `tree.expandAll` over every row with children, the hidden ones included.
     pub(super) fn set_outline_all_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
-        if let Some((tab, parents)) = self.notebook_outline_parents() {
-            for id in parents {
-                self.set_outline_row_expanded(tab, &id, expanded);
-            }
-            cx.notify();
-            return;
-        }
         let Status::Ready { model_id, outline, .. } = &self.outline_pane.status else { return };
         let model_id = *model_id;
         let mut ids: Vec<String> = outline.groups.iter().map(|group| group.id.clone()).collect();
@@ -136,9 +129,6 @@ impl Workbench {
 
     /// outlinePane.ts `updateAllCollapsedCtx`: every top node, the ones the filters hide too, is a leaf or collapsed.
     pub(super) fn outline_all_collapsed(&self) -> bool {
-        if let Some(all_collapsed) = self.notebook_outline_all_collapsed() {
-            return all_collapsed;
-        }
         let Status::Ready { model_id, outline, .. } = &self.outline_pane.status else { return false };
         let collapsed = |id: &str| !self.outline_row_expanded(*model_id, id);
         match outline.children {
@@ -182,19 +172,6 @@ impl Workbench {
         let navigation: Vec<MenuItem> = menus.iter().filter(|item| item.group == "navigation").cloned().collect();
         let secondary: Vec<MenuItem> = menus.iter().filter(|item| item.group != "navigation").cloned().collect();
         let mut bar = div().flex().pr(px(8.));
-        // notebookOutline.ts: Filter Entries (MenuId.NotebookOutlineFilter, navigation order -1) while a notebook
-        // editor is active.
-        if self.active_notebook_editor().is_some() {
-            let mut filters = Vec::new();
-            for (index, (id, setting, key, title)) in NOTEBOOK_OUTLINE_FILTERS.into_iter().enumerate() {
-                if index == 1 {
-                    filters.push(MenuAction::Separator);
-                }
-                filters.push(MenuAction::Command { id: id.into(), title: crate::nls::localize_key(Some(key), title).into_owned(), enabled: true, checked: self.setting(setting) == true, alt: None });
-            }
-            let filter = self.outline_menu_button("filter", crate::nls::localize_key(Some("vs/workbench/contrib/notebook/browser/contrib/outline/notebookOutline#filter"), "Filter Entries").into_owned(), filters, context.clone(), false, cx);
-            bar = bar.child(self.action_bar_item(OUTLINE_VIEW, "filter", filter, cx));
-        }
         // Keyed by slot: Collapse All and Expand All take turns.
         for (slot, action) in menu_actions(&navigation, MenuId::ViewTitle, &context).into_iter().enumerate() {
             let MenuAction::Command { id, title, .. } = action else { continue };

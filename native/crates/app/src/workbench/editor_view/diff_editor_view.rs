@@ -15,7 +15,6 @@ use super::diff_sash::{DiffSplit, SashEdge};
 use super::font_info::EditorFontStyled as _;
 use super::unchanged_regions_view::{PLACEHOLDER_HEIGHT, zero_based};
 use super::{EditorMetrics, LineNumbers, Workbench};
-use crate::workbench::comment_thread_floating::FloatingHost;
 use crate::workbench::hover::{HoverContent, HoverOptions};
 use crate::workbench::media_preview::media_kind;
 use crate::commands::Outcome;
@@ -755,22 +754,9 @@ impl Workbench {
         DiffSplit { left: crate::diff_editor::sash_left(ratio.get(), width), width, ratio }
     }
 
-    /// The diff side editor without the focus, for its floating comment widgets: the original side by side
-    /// (commentsController.ts `isEditorInlineOriginal` leaves the inline one out), or the modified one.
-    pub(in crate::workbench) fn diff_unfocused_floating_host(&self) -> Option<FloatingHost> {
-        let input = self.editors.active_diff()?;
-        let editor = match input.original_focused {
-            true => self.editors.diff_modified(input)?,
-            false => input.original_editor.as_ref().filter(|_| !input.inline_now)?,
-        };
-        Some(FloatingHost::of(editor, self.code_editor_viewport(editor.model_id)))
-    }
-
-    /// A diff side's `lineDecorationsWidth` (`base`), with the comment lane when its model has threads or
-    /// commenting ranges.
-    pub(super) fn diff_side_decorations_width(&self, editor: &OpenEditor, base: f32) -> f32 {
-        let reserved = if self.editor_has_comment_threads(editor) { super::comment_glyph::reserved_width(false) } else { 0. };
-        base + reserved
+    /// A diff side's `lineDecorationsWidth` (`base`).
+    pub(super) fn diff_side_decorations_width(&self, _editor: &OpenEditor, base: f32) -> f32 {
+        base
     }
 
     /// Inline, the original editor up to its decorations (diffEditorWidget.ts): its line numbers scrolled with the

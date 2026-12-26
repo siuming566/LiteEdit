@@ -114,13 +114,7 @@ impl Workbench {
     /// `BoundModelReferenceCollection`: models the host opened and no editor shows are disposed after 3 minutes.
     pub(crate) fn release_host_models(&mut self, cx: &mut Context<Self>) {
         let count = self.editors.models.len();
-        // A notebook cell's text model lives as long as its notebook, a playground snippet's as long as the playground.
-        let playground_open = self.playground_open();
-        let next_expiry = self.editors.release_models_except(Instant::now(), |model| {
-            let scheme = model.document().scheme.clone();
-            matches!(scheme.as_str(), crate::notebook::CELL_SCHEME | super::interactive::INPUT_SCHEME | super::comments::INPUT_SCHEME)
-                || (playground_open && scheme == super::walkthrough_part::SNIPPET_SCHEME)
-        });
+        let next_expiry = self.editors.release_models_except(Instant::now(), |_| false);
         if self.editors.models.len() != count {
             self.editors_changed(cx);
         }
@@ -492,12 +486,6 @@ impl Workbench {
 
     /// `$tryShowTextDocument`: opens the model in the group, preview unless pinned, and returns the editor's id.
     pub(crate) fn try_show_text_document(&mut self, uri: &Value, options: &Value, window: &mut Window, cx: &mut Context<Self>) -> HostResult {
-        // A notebook cell's document shows in its notebook's editor.
-        if uri["scheme"] == crate::notebook::CELL_SCHEME
-            && let Some(shown) = self.show_notebook_of_cell(uri, options, window, cx)
-        {
-            return shown;
-        }
         let (scheme, ref path) = uri_parts(uri)?;
         if !self.enter_requested_modal_group(&options["position"], window, cx) {
             self.activate_column(&options["position"], Some((scheme, path)));
@@ -589,7 +577,7 @@ impl Workbench {
     /// and it is not a file, an untitled document or the layout settings, which the workbench reads itself.
     pub(super) fn needs_host_text(&self, resource: &Value) -> bool {
         match uri_parts(resource) {
-            Ok((scheme, path)) => !matches!(scheme, "file" | "untitled" | "command" | crate::notebook::CELL_SCHEME | config::service::layout::LAYOUT_SETTINGS_SCHEME) && !on_disk(scheme) && self.editors.model(scheme, &path).is_none(),
+            Ok((scheme, path)) => !matches!(scheme, "file" | "untitled" | "command" | config::service::layout::LAYOUT_SETTINGS_SCHEME) && !on_disk(scheme) && self.editors.model(scheme, &path).is_none(),
             Err(_) => false,
         }
     }

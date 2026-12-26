@@ -88,7 +88,7 @@ impl Workbench {
 
     /// `$disposeCustomDocument`: the document's edits go with it (`undoService.removeElements`).
     pub(super) fn custom_document_disposed(&mut self, resource: &Value, view_type: &str) {
-        self.editors.undo_redo.borrow_mut().remove_elements(&crate::notebook::uri_string(resource));
+        self.editors.undo_redo.borrow_mut().remove_elements(&crate::liteedit::uri_string(resource));
         self.webview_panels.custom_editors.documents.retain(|document| !(document.resource == *resource && document.view_type == view_type));
     }
 
@@ -166,7 +166,7 @@ impl Workbench {
     /// `CustomEditorInput.undo` / `redo`: `undoRedoService.undo(resource)` / `redo(resource)`.
     pub(super) fn undo_custom_document(&mut self, path: &Path, direction: Direction, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
         let Some(index) = self.custom_document_of(path) else { return Outcome::done() };
-        let key = crate::notebook::uri_string(&self.webview_panels.custom_editors.documents[index].resource);
+        let key = crate::liteedit::uri_string(&self.webview_panels.custom_editors.documents[index].resource);
         let service = self.editors.undo_redo.clone();
         let next = match direction {
             Direction::Undo => service.borrow_mut().undo(&key),

@@ -158,8 +158,8 @@ impl Workbench {
                 let scroll = self.tab_scroll(group, upper);
                 ListScroller::Tabs { sticky_width: scroll.sticky_width.get(), handle: scroll.handle }
             }
-            ListId::Notebook(tab) => self.notebook_list_scroller(tab),
-            ListId::CommentThread { controller, thread } => ListScroller::Div(self.floating_comments_scroll(controller, thread)),
+            ListId::Notebook(_) => return ListScroller::Div(self.marker_navigation.scroll.clone()),
+            ListId::CommentThread { .. } => return ListScroller::Div(self.marker_navigation.scroll.clone()),
             ListId::MarkerMessage => ListScroller::Div(self.marker_navigation.scroll.clone()),
             ListId::ParameterHints => ListScroller::Div(self.parameter_hints.body_scroll.clone()),
             ListId::QuickInput => ListScroller::List(self.quick_inputs.list.clone()),
@@ -242,7 +242,7 @@ impl Workbench {
         match (scroller, list) {
             (ListScroller::Div(handle) | ListScroller::Tabs { handle, .. }, _) => handle.set_offset(point(px(-position.x), px(-position.y))),
             (ListScroller::List(state), _) => state.set_offset_from_scrollbar(point(px(0.), px(-position.y))),
-            (ListScroller::Placed { .. }, ListId::Notebook(tab)) => self.set_notebook_scroll_top(tab, position.y),
+            (ListScroller::Placed { .. }, ListId::Notebook(_)) => {}
             (ListScroller::Placed { .. }, ListId::MultiDiff(model)) => self.editors.multi_diffs.get_mut(&model).expect("scrolled while open").scroll_top = position.y,
             (ListScroller::Placed { .. }, ListId::Suggest) => self.set_suggest_scroll_top(position.y),
             (ListScroller::Placed { .. }, _) => unreachable!("only notebooks, multi diff editors and the suggest widget place their rows"),
@@ -251,10 +251,7 @@ impl Workbench {
     }
 
     fn drawn_list_scroller(&self, list: ListId) -> ListScroller {
-        match list {
-            ListId::Notebook(tab) => self.notebook_drawn_list_scroller(tab),
-            _ => self.list_scroller(list),
-        }
+        self.list_scroller(list)
     }
 
     /// `IListService.lastFocusedList` for the scroll commands and context key.
@@ -267,8 +264,6 @@ impl Workbench {
             Some(ListId::Explorer)
         } else if self.outline_pane.focus.is_focused(window) {
             Some(ListId::Outline)
-        } else if self.notebook_views.list_focus.is_focused(window) {
-            self.active_notebook_tab().map(|(tab, _)| ListId::Notebook(tab))
         } else {
             None
         }

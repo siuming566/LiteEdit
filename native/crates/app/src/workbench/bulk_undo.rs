@@ -58,13 +58,7 @@ impl Workbench {
     /// A text or cells element's `undo()` / `redo()` on each of its models, then the service goes on with its group.
     fn run_text_element(&mut self, service: &UndoService, mut running: Running<UndoElement>, cx: &mut Context<Self>) -> Next<UndoElement> {
         let direction = running.direction;
-        if let UndoElement::Cells { notebook, undo, redo } = &running.work {
-            if let Err(error) = self.run_cells_element(&crate::notebook::uri_string(notebook), undo, redo, direction, cx) {
-                let mut service = service.borrow_mut();
-                service.fail(running);
-                service.warnings.push(error);
-                return Next::Done;
-            }
+        if matches!(&running.work, UndoElement::Cells { .. }) {
             return service.borrow_mut().finish(running);
         }
         if let UndoElement::MergeHandled { scheme, path, index, input, handled } = &running.work {

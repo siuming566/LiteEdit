@@ -22,9 +22,7 @@ use serde_json::{Value, json};
 use crate::diff_editor::{DIFF_EDITOR_SCHEME, DiffInput};
 use crate::multi_diff_editor::MULTI_DIFF_EDITOR_SCHEME;
 use crate::editor::{ContentChanged, EditReason, EditorGroup, OpenEditor, Position, Selection, uri_string, uri_value};
-use crate::notebook::{CELL_SCHEME, NOTEBOOK_EDITOR_SCHEME};
 use crate::theme::ThemeKind;
-use crate::workbench::welcome_page::{GETTING_STARTED_PATH, WALKTHROUGH_SCHEME, is_getting_started_page};
 
 #[derive(Debug)]
 pub struct HostMessage {
@@ -137,8 +135,6 @@ pub struct HostSync {
     pub configuration_scopes: bool,
     /// `workbench.editor.untitled.labelFormat` is `content`: untitled tabs take their first line's words.
     pub untitled_names_from_content: bool,
-    /// The notebooks, their editors and kernels; a cell's text change is a change of its notebook too.
-    pub notebooks: crate::notebook::Notebooks,
     /// mainThreadWorkspace.ts `_locationsRequested`: the host listens to `onDidChangeWorkspaceFolderLocations`.
     pub folder_locations_requested: bool,
 }
@@ -159,7 +155,7 @@ const CODE_EDITOR_ID: &str = "vs.editor.ICodeEditor:1";
 
 impl HostSync {
     pub fn new(sender: impl Into<WakingSender<HostMessage>>) -> Self {
-        HostSync { sender: sender.into(), documents: Vec::new(), readonly_documents: HashSet::new(), editors: Vec::new(), editor_positions: serde_json::Map::new(), editor_options: HashMap::new(), active_editor: None, visible_lines: None, tabs: vec![(0, Vec::new())], active_group: 0, search_tabs: HashMap::new(), terminal_tabs: HashMap::new(), webview_tabs: HashMap::new(), walkthrough_tabs: HashMap::new(), activations: HashMap::new(), activation_events: HashSet::new(), installed_extensions_registered: false, started: false, configuration_scopes: false, untitled_names_from_content: true, notebooks: Default::default(), folder_locations_requested: false }
+        HostSync { sender: sender.into(), documents: Vec::new(), readonly_documents: HashSet::new(), editors: Vec::new(), editor_positions: serde_json::Map::new(), editor_options: HashMap::new(), active_editor: None, visible_lines: None, tabs: vec![(0, Vec::new())], active_group: 0, search_tabs: HashMap::new(), terminal_tabs: HashMap::new(), webview_tabs: HashMap::new(), walkthrough_tabs: HashMap::new(), activations: HashMap::new(), activation_events: HashSet::new(), installed_extensions_registered: false, started: false, configuration_scopes: false, untitled_names_from_content: true, folder_locations_requested: false }
     }
 
     pub fn editor_ids(&self) -> &[String] {
@@ -375,29 +371,12 @@ impl HostSync {
         });
         let dirty = editor.is_dirty();
         self.send("ExtHostDocuments", "$acceptModelChanged", vec![uri.clone(), event, json!(dirty)]);
-        if document.scheme == CELL_SCHEME {
-            self.send_cell_content_change(&uri);
-        }
         if dirty != change.was_dirty {
             self.send("ExtHostDocuments", "$acceptDirtyStateChanged", vec![uri, json!(dirty)]);
         }
         // untitledTextEditorInput.ts `onDidChangeLabel`: a new first line renames an untitled tab.
         if dirty != change.was_dirty || document.scheme == "untitled" {
             self.send_tabs(group);
-        }
-    }
-
-    /// notebookTextModel.ts `_bindCellContentHandler`: a cell's text changed, so its notebook did.
-    fn send_cell_content_change(&mut self, cell_uri: &Value) {
-        let Some((notebook, _)) = crate::notebook::parse_cell_uri(cell_uri) else { return };
-        let Some(model) = self.notebooks.model_mut(&crate::notebook::uri_string(&notebook)) else { return };
-        let Some(index) = model.index_of_cell(cell_uri) else { return };
-        let was_dirty = model.dirty;
-        let event = model.cell_content_changed(index);
-        let uri = model.uri.clone();
-        self.send("ExtHostNotebookDocuments", "$acceptModelChanged", vec![uri.clone(), json!({ exthost::rpc::WITH_BUFFERS_KEY: event }), json!(true), exthost::rpc::undefined()]);
-        if !was_dirty {
-            self.send("ExtHostNotebookDocuments", "$acceptDirtyStateChanged", vec![uri, json!(true)]);
         }
     }
 
@@ -481,13 +460,7 @@ impl HostSync {
             if group.group_active_tab(id).and_then(|tab| group.diffs.get(&tab.model_id)).is_some_and(|diff| diff.custom.is_some()) {
                 continue;
             }
-            // The cells whose code editor holds their model (notebook_cells), the focused one first.
-            let mut cells = group.group_active_tab(id).map(|tab| crate::workbench::notebook_cells(&self.notebooks, group, tab)).unwrap_or_default();
-            // The playground's snippet editors too (walkThroughPart.ts `CodeEditorWidget`s).
-            if group.group_active_tab(id).is_some_and(crate::workbench::walkthrough_part::is_playground_tab) {
-                cells.extend(crate::workbench::walkthrough_part::snippet_models(group));
-            }
-            for editor in std::iter::once(editor).chain(cells) {
+            for editor in std::iter::once(editor) {
                 if self.is_text(editor) && !visible.iter().any(|(_, seen, _)| snapshot_id(seen) == snapshot_id(editor)) {
                     visible.push((Some(column), editor, viewport));
                 }
@@ -697,12 +670,11 @@ impl HostSync {
 /// code blocks are text models. An extension that took the Welcome page for a document resolved its folder to `/`
 /// (rscode#535).
 fn is_entry(editor: &OpenEditor) -> bool {
-    editor.document().too_large_for_syncing || matches!(editor.document().scheme.as_str(), WALKTHROUGH_SCHEME | DIFF_EDITOR_SCHEME | MULTI_DIFF_EDITOR_SCHEME | crate::merge_editor::MERGE_EDITOR_SCHEME | NOTEBOOK_EDITOR_SCHEME | crate::workbench::modal_editor_group::PREFERENCES_EDITOR_SCHEME) || editor.document().open_error.is_some()
+    editor.document().too_large_for_syncing || matches!(editor.document().scheme.as_str(), DIFF_EDITOR_SCHEME | MULTI_DIFF_EDITOR_SCHEME | crate::merge_editor::MERGE_EDITOR_SCHEME | crate::workbench::modal_editor_group::PREFERENCES_EDITOR_SCHEME) || editor.document().open_error.is_some()
 }
-/// An editor the host has no `TextEditor` for: a comment input, a model over the sync limit, the Welcome page and the
-/// Editor Playground (`is_entry`).
+/// An editor the host has no `TextEditor` for: a model over the sync limit (`is_entry`).
 fn is_not_host_editor(editor: &OpenEditor) -> bool {
-    matches!(editor.document().scheme.as_str(), crate::workbench::comments::INPUT_SCHEME | WALKTHROUGH_SCHEME) || editor.document().too_large_for_syncing
+    editor.document().too_large_for_syncing
 }
 
 pub fn snapshot_id(editor: &OpenEditor) -> String {
@@ -792,14 +764,6 @@ fn utf16_len(text: &str) -> usize {
 
 /// The tab's id in `$acceptTabOperation`, which `$moveTab` and `$closeTab` name a tab by.
 pub fn tab_id(group: u32, editor: &OpenEditor) -> String {
-    // `_generateTabId`: `${groupId}~${editorId}-${typeId}-${resource} `. `GettingStartedInput` is its own editor id,
-    // with `GettingStartedInput.RESOURCE`; `WalkThroughInput` has none (`EditorInput.editorId`).
-    if editor.document().scheme == WALKTHROUGH_SCHEME {
-        if is_getting_started_page(&editor.document()) {
-            return format!("{group}~{GETTING_STARTED_INPUT}-{GETTING_STARTED_INPUT}-{WALKTHROUGH_SCHEME}://{GETTING_STARTED_PATH} ");
-        }
-        return format!("{group}~undefined-{WALK_THROUGH_INPUT}-{} ", editor.document().uri_string());
-    }
     // Every scheme the file service reads opens as a file editor input; untitled text has its own.
     let type_id = if editor.document().scheme == "untitled" { "workbench.editors.untitledEditorInput" } else { "workbench.editors.files.fileEditorInput" };
     format!("{group}~default-{type_id}-{} ", editor.document().uri_string())
@@ -830,43 +794,6 @@ fn tab_dto(group: u32, editor: &OpenEditor, active: bool, sync: &HostSync) -> Va
         tab["label"] = json!(search.label);
         tab["input"] = json!({ "kind": 0 });
         tab["editorId"] = json!(type_id);
-    }
-    // mainThreadEditorTabs.ts `_editorInputToDto`: the Welcome page and the Editor Playground are TabInputKind.UnknownInput.
-    if editor.document().scheme == WALKTHROUGH_SCHEME {
-        tab["input"] = json!({ "kind": 0 });
-        if is_getting_started_page(&editor.document()) {
-            tab["editorId"] = json!(GETTING_STARTED_INPUT);
-        } else if let Some(tab) = tab.as_object_mut() {
-            tab.remove("editorId");
-        }
-        if let Some(title) = sync.walkthrough_tabs.get(&editor.document().path) {
-            tab["label"] = json!(title);
-        }
-    }
-    // mainThreadEditorTabs.ts: TabInputKind.NotebookInput, its editor id is the notebook type.
-    if editor.document().scheme == NOTEBOOK_EDITOR_SCHEME
-        && let Some(model) = sync.notebooks.model(&editor.document().path.to_string_lossy())
-    {
-        let resource = model.uri_string();
-        tab["id"] = json!(format!("{group}~{}-workbench.editor.notebook-{resource} ", model.view_type));
-        tab["label"] = json!(crate::notebook::label(&model.uri));
-        tab["input"] = json!({ "kind": 4, "notebookType": model.view_type, "uri": model.uri });
-        tab["editorId"] = json!(model.view_type);
-        tab["isDirty"] = json!(model.dirty);
-        // TabInputKind.InteractiveEditorInput of an interactive window.
-        if let Some(interactive) = sync.notebooks.interactives.iter().find(|interactive| interactive.notebook == resource && !interactive.repl) {
-            tab["id"] = json!(format!("{group}~workbench.input.interactive-interactive-{resource} "));
-            tab["label"] = json!(crate::notebook::interactive_name(&model.uri, interactive));
-            tab["input"] = json!({ "kind": 9, "uri": model.uri, "inputBoxUri": interactive.input });
-            tab["editorId"] = json!("interactive");
-        }
-        // A REPL editor: ReplEditorInput is a NotebookEditorInput of type `jupyter-notebook` and editor `repl`.
-        if let Some(interactive) = sync.notebooks.interactives.iter().find(|interactive| interactive.notebook == resource && interactive.repl) {
-            tab["id"] = json!(format!("{group}~repl-workbench.editorinputs.replEditorInput-{resource} "));
-            tab["label"] = json!(crate::notebook::interactive_name(&model.uri, interactive));
-            tab["input"] = json!({ "kind": 4, "notebookType": "jupyter-notebook", "uri": model.uri });
-            tab["editorId"] = json!("repl");
-        }
     }
     // mainThreadEditorTabs.ts: TabInputKind.WebviewEditorInput or CustomEditorInput, its editor id is the view type.
     if let Some(webview) = webview_tabs.get(&editor.document().path) {

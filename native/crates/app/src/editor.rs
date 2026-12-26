@@ -274,8 +274,8 @@ pub fn split_fragment<'a>(scheme: &str, path: &'a Path) -> (&'a Path, &'a str) {
 }
 
 /// Whether models of `scheme` keep their URI's fragment in their path (`split_fragment`).
-pub fn has_fragment(scheme: &str) -> bool {
-    matches!(scheme, crate::notebook::CELL_SCHEME | crate::workbench::walkthrough_part::SNIPPET_SCHEME)
+pub fn has_fragment(_scheme: &str) -> bool {
+    false
 }
 
 /// The indentation a model starts with (`TextModel.resolveOptions` from `getCreationOptions`): the language's

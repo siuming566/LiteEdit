@@ -92,8 +92,6 @@ pub(crate) mod perf_view;
 mod proxy_auth;
 mod user_activity;
 mod views_welcome;
-pub(crate) mod welcome_page;
-pub mod walkthrough_part;
 mod hover;
 pub(crate) mod host_requests;
 mod input_box_view;
@@ -126,15 +124,7 @@ mod drag_scrolling;
 mod minimap_view;
 mod model_events;
 pub mod logs_actions;
-pub mod interactive;
-mod kernel_picker;
 pub(crate) mod named_layouts;
-mod notebook_editor;
-mod repl_notebook;
-mod notebook_outline;
-mod notebook_status_bar;
-mod notebooks;
-pub(crate) use notebooks::notebook_cells;
 pub(crate) use backup_tracker::{backup_folders_in_use, empty_window_backup_folder};
 mod notifications_view;
 mod panel;
@@ -173,7 +163,6 @@ mod status_entries;
 mod transition;
 mod parameter_hints;
 mod action_widget;
-mod commenting_ranges;
 mod inline_progress;
 mod paste_edits;
 mod code_actions;
@@ -187,13 +176,6 @@ mod tab_completion;
 mod open_editors_view;
 mod outline_actions;
 mod inlay_hints_accessibility;
-mod comment_navigation;
-mod comment_node;
-mod comment_thread_floating;
-mod comment_thread_floating_layout;
-mod comment_thread_widget;
-pub mod comments;
-mod comments_view;
 mod color_picker;
 mod standalone_color_picker;
 mod inlay_hints;
@@ -252,7 +234,6 @@ mod release_notes;
 pub(crate) mod webview_panels;
 mod custom_documents;
 mod custom_editor_outline;
-mod notebook_accessible_view;
 mod url_actions;
 pub(crate) mod url_handler;
 mod workspace_actions;
@@ -384,8 +365,6 @@ pub struct Workbench {
     /// `window.controlsStyle` is `hidden` when the app started, which applies after a restart too.
     window_controls_hidden: bool,
     user_activity: user_activity::UserActivity,
-    welcome: welcome_page::WelcomePage,
-    playground: walkthrough_part::Playground,
     /// Context keys set with the `setContext` command.
     context_keys: HashMap<String, Value>,
     pub output: crate::output::Output,
@@ -513,7 +492,6 @@ pub struct Workbench {
     pub search_editors: search_editor_view::SearchEditors,
     pub search_editor_widget: search_editor_widget::SearchEditorWidget,
     pub webview_panels: webview_panels::WebviewPanels,
-    notebook_views: notebook_editor::NotebookViews,
     /// breadcrumbsControl.ts `_updateEditorTypeControl` per group: computed when the group's active editor (or the
     /// two settings) changes, keyed by that state, never when extensions register editors afterwards.
     editor_type_controls: std::cell::RefCell<HashMap<u32, (String, Option<editor_type_picker::EditorTypes>)>>,
@@ -635,7 +613,6 @@ pub struct Workbench {
     locked_scroll_panes: Vec<(u32, crate::editor::Scroll)>,
     /// quickPickPin.ts pins by storage key as this session last stored them, with the `id` storage drops.
     session_pins: HashMap<String, Vec<Value>>,
-    comments: comments::Comments,
     problems_focus: FocusHandle,
     refactor_preview: refactor_preview::RefactorPreview,
     multi_diff_layout_logs: Vec<editor_view::multi_diff_editor_view::MultiDiffLayoutLog>,
@@ -667,17 +644,12 @@ impl Render for Workbench {
         // The floating widgets sit on the rows of each file's diff, recomputed after an edit.
         self.update_multi_diff_editor(cx);
         self.append_multi_diff_layout_logs();
-        self.lay_out_floating_comment_widgets(window);
-        if std::mem::take(&mut self.comments.floating.dock_zones_changed) {
-            part_view::redraw_after_frame(window, cx);
-        }
         self.follow_symbol_navigation();
         self.follow_definition_link(cx);
         self.refresh_selection_highlights(window);
         self.refresh_document_highlights(window, cx);
         self.refresh_outline_pane(cx);
         self.update_webview_panels(window, cx);
-        self.update_notebook_views(window, cx);
         self.update_diff_editor(cx);
         self.update_merge_editor(cx);
         self.update_diff_symbols(cx);
@@ -692,8 +664,6 @@ impl Render for Workbench {
         self.backup_models_changed(cx);
         self.track_dirty_text_files(cx);
         self.delete_saved_wait_markers();
-        self.send_notebook_visible_ranges();
-        self.render_notebook_cell_lists();
         self.follow_content_hover_editor(window, cx);
         self.follow_standalone_color_picker_focus(window, cx);
         self.follow_hover_accessible_view(window, cx);
@@ -703,7 +673,6 @@ impl Render for Workbench {
         self.accessibility_frame(cx);
         self.update_metered_connection(cx);
         self.check_relaunch_settings(window, cx);
-        self.welcome_page_frame(window, cx);
         self.follow_customize_layout(window, cx);
         let viewport = window.viewport_size();
         let window_border = self.theme.color("window.activeBorder");
@@ -851,8 +820,6 @@ impl Workbench {
             native_title_bar: false,
             window_controls_hidden: false,
             user_activity: Default::default(),
-            welcome: Default::default(),
-            playground: Default::default(),
             context_keys: HashMap::new(),
             output: Default::default(),
             output_view: output_view::OutputView::new(cx),
@@ -952,7 +919,6 @@ impl Workbench {
             search_editors: HashMap::new(),
             search_editor_widget: search_editor_widget::SearchEditorWidget::new(cx),
             webview_panels: Default::default(),
-            notebook_views: notebook_editor::NotebookViews::new(cx),
             editor_type_controls: Default::default(),
             memento_custom_editors: None,
             scm: scm_view::ScmView::new(cx),
@@ -1031,7 +997,6 @@ impl Workbench {
             problems_quick_fixes: Default::default(),
             locked_scroll_panes: Vec::new(),
             session_pins: HashMap::new(),
-            comments: comments::Comments::new(cx),
             problems_focus: cx.focus_handle().tab_stop(true),
             refactor_preview: Default::default(),
             multi_diff_layout_logs: Vec::new(),
@@ -1040,9 +1005,6 @@ impl Workbench {
         };
         workbench.editors.disposed.settings = Some(workbench.settings.clone());
         workbench.register_workbench_actions();
-        workbench.register_notebook_commands();
-        workbench.update_cell_undo_redo_comparison_key();
-        workbench.register_interactive_commands();
         workbench.register_diff_editor_commands();
         workbench.register_file_compare_commands();
         workbench.register_diff_gutter_commands();
@@ -1197,8 +1159,7 @@ impl Workbench {
             workbench.store_scm_view_state();
             workbench.store_editor_view_states();
             workbench.save_editor_part_state();
-            workbench.save_pending_comments();
-            workbench.store_editor_resolver_cache();
+                workbench.store_editor_resolver_cache();
             workbench.store_active_side_bar_container();
             workbench.save_named_layout_on_shutdown();
             let restore = workbench.release_kwin_blur_on_quit(&quit_kwin_window, cx);
@@ -1343,25 +1304,18 @@ impl Workbench {
         self.open_editors_focused_row = None;
         self.reveal_active_file();
         self.record_editor_history();
-        self.capture_notebook_status_editor();
         self.drop_closed_search_editors();
-        self.drop_closed_playground();
-        self.sync_walkthrough_tabs();
         self.sync_preferences_editors(cx);
         self.load_search_editor_widget();
         self.find_editor_changed();
         self.schedule_keybinding_marks(cx);
         self.schedule_unsupported_settings_markers(cx);
         self.update_marker_decorations(None);
-        // Send notebook and document/editor deltas before language providers request data for the opened document.
         self.sync_webview_panels();
         self.text_files_editors_changed();
-        self.send_notebook_changes();
         self.send_host_changes();
         self.code_actions_model_changed(cx);
         self.code_lens_model_changed(cx);
-        self.sync_comment_widgets();
-        self.refresh_commenting_ranges(false, cx);
         self.inlay_hints_model_changed(cx);
         self.color_detector_model_changed(cx);
         self.inline_completions_model_changed(cx);
@@ -1756,13 +1710,8 @@ impl Workbench {
         self.theme.on_workbench(shell).or_else(|| self.theme.on_workbench("modernUI.shellBackground")).unwrap_or_else(|| self.color("titleBar.activeBackground"))
     }
 
-    /// The notebook input owns the title while its embedded cell editor has focus.
     fn title_editor(&self) -> Option<&crate::editor::OpenEditor> {
-        let editor = self.editors.active()?;
-        if editor.document().scheme == crate::notebook::CELL_SCHEME {
-            return self.editors.active_tab().filter(|tab| tab.document().scheme == crate::notebook::NOTEBOOK_EDITOR_SCHEME).or(Some(editor));
-        }
-        Some(editor)
+        self.editors.active()
     }
 
     /// windowTitle.ts `getTitleDecorations`: "[Extension Development Host]" before the title in an extension

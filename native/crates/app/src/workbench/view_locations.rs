@@ -532,8 +532,6 @@ impl Workbench {
         }
         let focused_container = if self.problems_focus.is_focused(window) || self.problems.filter_focus.is_focused(window) {
             Some(super::problems_view::MARKERS_CONTAINER_ID)
-        } else if self.comments.view.tree_focus.is_focused(window) || self.comments.view.filter_focus.is_focused(window) {
-            Some(super::comments_view::COMMENTS_VIEW_ID)
         } else if self.output_focused(window) {
             Some(super::output_view::OUTPUT_VIEW_ID)
         } else {
@@ -730,7 +728,6 @@ fn panel_view_icon(container: &str) -> &'static str {
     match container {
         super::problems_view::MARKERS_CONTAINER_ID => "warning",
         super::output_view::OUTPUT_VIEW_ID => "output",
-        super::comments_view::COMMENTS_VIEW_ID => "comment-discussion",
         super::refactor_preview::REFACTOR_PREVIEW_ID => "lightbulb",
         _ => "window",
     }

@@ -40,13 +40,11 @@ pub struct AccessibleViewState {
     pub toolbar_focus: FocusHandle,
     /// `_lastProviderPosition`: where the cursor was when each provider's view closed.
     last_positions: HashMap<&'static str, Position>,
-    /// The notebook output provider's state while its view shows (notebook_accessible_view.rs).
-    notebook: Option<super::notebook_accessible_view::NotebookOutputView>,
 }
 
 impl AccessibleViewState {
     pub fn new(cx: &mut Context<Workbench>) -> Self {
-        AccessibleViewState { shown: None, focus: cx.focus_handle(), toolbar_focus: cx.focus_handle(), last_positions: HashMap::new(), notebook: None }
+        AccessibleViewState { shown: None, focus: cx.focus_handle(), toolbar_focus: cx.focus_handle(), last_positions: HashMap::new() }
     }
 }
 
@@ -150,8 +148,6 @@ impl Workbench {
                 workbench.show_accessible_view(Provider::MergeEditor { group: workbench.editors.id, tab: tab.model_id }, true, window, cx);
             } else if workbench.accessibility.view.shown.as_ref().is_some_and(|shown| !shown.help) {
                 workbench.show_accessible_view_help(window, cx);
-            } else if workbench.comment_editor_focused(window) {
-                workbench.show_accessible_view(Provider::Comments, true, window, cx);
             } else if workbench.content_hover_visible() {
                 let index = workbench.focused_hover_part_index(window);
                 workbench.show_accessible_view(Provider::Hover(index), true, window, cx);
@@ -171,11 +167,7 @@ impl Workbench {
             Outcome::done()
         });
         self.commands.register("editor.action.accessibleView", |workbench, _, window, cx| {
-            // `NotebookAccessibleView` (priority 100) when its cell has output text.
-            if let Some((view, content)) = workbench.notebook_output_view(window) {
-                workbench.accessibility.view.notebook = Some(view);
-                workbench.show_accessible_view_content(Provider::Notebook, false, false, (content, Vec::new(), Vec::new()), window, cx);
-            } else if let Some(key) = workbench.notification_focused(window) {
+            if let Some(key) = workbench.notification_focused(window) {
                 workbench.show_accessible_view(Provider::Notification(key), false, window, cx);
             } else if workbench.content_hover_focused(window) {
                 let index = workbench.focused_hover_part_index(window);
@@ -289,15 +281,11 @@ impl Workbench {
             (Provider::Hover(index), _) if help => self.hover_accessibility_help(index, window),
             (Provider::Hover(index), _) => self.hover_accessible_content(index, window),
             (Provider::ExtensionHover, _) => self.last_hover_text(window)?,
-            (Provider::Comments, _) => comments_accessibility_help(),
+            (Provider::Comments, _) => String::new(),
             (Provider::Notification(key), _) => self.notification_accessible_content(key)?,
             (Provider::ExtensionHelp(view), _) => self.view_accessibility_help_content(view)?,
             (Provider::CustomEditorHelp(view_type), _) => self.custom_editor_accessibility_help(view_type)?,
-            (Provider::Notebook, _) => {
-                let view = self.accessibility.view.notebook.as_ref()?;
-                let (handles, text) = self.notebook_output_cells(view.tab)?;
-                view.content(&handles, &text)
-            }
+            (Provider::Notebook, _) => return None,
         };
         if !help {
             return Some((content, Vec::new(), Vec::new()));
@@ -365,9 +353,6 @@ impl Workbench {
             crate::nls::localize_args("vs/editor/common/standaloneStrings#announceCursorPosition", "Run the command: Announce Cursor Position{0} to hear the current line and column.", &["<keybinding:editor.action.announceCursorPosition>"]),
             crate::nls::localize_args("vs/editor/common/standaloneStrings#focusNotifications", "Focus notification toasts{0} to navigate them with the keyboard. Accept the primary action of a focused notification{1}.", &["<keybinding:notifications.focusToasts>", "<keybinding:notification.acceptPrimaryAction>"]),
         ]);
-        if let Some(info) = self.comment_command_info() {
-            content.push(localized_comment_help(info.lines(), &["intro", "addCommentNoKb", "nextCommentThreadKb", "previousCommentThreadKb", "next", "previous"]));
-        }
         content.extend([
             crate::nls::localize_args("vs/editor/common/standaloneStrings#suggestActionsKb", "Trigger the suggest widget{0} to show possible inline suggestions.", &["<keybinding:editor.action.triggerSuggest>"]),
             crate::nls::localize_args("vs/editor/common/standaloneStrings#acceptSuggestAction", "Accept suggestion{0} to accept the currently selected suggestion.", &["<keybinding:acceptSelectedSuggestion>"]),
@@ -540,10 +525,7 @@ impl Workbench {
             Provider::Hover(Some(index)) if index < self.content_hover.part_focus.len() => window.focus(&self.content_hover.part_focus[index], cx),
             Provider::Hover(_) => self.focus_content_hover(window, cx),
             Provider::ExtensionHover => self.show_last_hover(window, cx),
-            Provider::Comments => match self.comment_editor().map(|editor| editor.model_id) {
-                Some(model_id) => self.focus_code_editor(model_id, window, cx),
-                None => window.focus(&self.editor_focus, cx),
-            },
+            Provider::Comments => window.focus(&self.editor_focus, cx),
             Provider::ExtensionHelp(view) if self.tree_views.views.iter().any(|contributed| contributed.id == view) => self.open_tree_view(view, true, window, cx),
             Provider::ExtensionHelp(view) => self.open_webview_view(view, false, window, cx),
             Provider::CustomEditorHelp(_) => {
@@ -551,11 +533,7 @@ impl Workbench {
                     self.focus_webview_panel(&handle, window, cx);
                 }
             }
-            Provider::Notebook => {
-                if let Some(view) = self.accessibility.view.notebook.take() {
-                    self.close_notebook_output_view(view, window, cx);
-                }
-            }
+            Provider::Notebook => {}
         }
     }
 
@@ -589,16 +567,6 @@ impl Workbench {
 
     /// The notification provider's `provideNextContent`/`providePreviousContent`: the list moves its focus.
     fn accessible_view_navigate(&mut self, next: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.accessibility.view.shown.as_ref().is_some_and(|shown| !shown.help && shown.provider == Provider::Notebook) {
-            // `provideNextContent` and `providePreviousContent`: nothing past either end.
-            let Some(mut view) = self.accessibility.view.notebook.take() else { return };
-            let content = self.notebook_output_cells(view.tab).and_then(|(handles, text)| view.navigate(&handles, if next { 1 } else { -1 }, &text));
-            self.accessibility.view.notebook = Some(view);
-            if let Some(content) = content {
-                self.show_accessible_view_content(Provider::Notebook, false, false, (content, Vec::new(), Vec::new()), window, cx);
-            }
-            return;
-        }
         let Some(Provider::Notification(key)) = self.accessibility.view.shown.as_ref().filter(|shown| !shown.help).map(|shown| shown.provider) else { return };
         let items = &self.notifications.model.items;
         let Some(index) = items.iter().position(|item| item.key == key) else { return };
@@ -996,7 +964,7 @@ fn merge_editor_help() -> String {
 }
 
 fn comments_accessibility_help() -> String {
-    localized_comment_help(super::commenting_ranges::COMMENTS_ACCESSIBILITY_HELP, &["introWidget", "commentCommands", "escape", "addCommentNoKb", "submitComment", "next", "previous"])
+    String::new()
 }
 
 /// commentsAccessibility.ts CommentAccessibilityHelpNLS. The English lines in commenting_ranges

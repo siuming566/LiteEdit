@@ -125,16 +125,6 @@ impl Workbench {
 
     /// `EditorInput.getName`: "Search: {query}" for a search editor (`SearchEditorInput.getName`), the file name otherwise.
     pub(super) fn editor_name(&self, editor: &crate::editor::OpenEditor) -> String {
-        if editor.document().scheme == crate::notebook::NOTEBOOK_EDITOR_SCHEME {
-            let document = editor.document();
-            let key = document.path.to_string_lossy();
-            if let Some(name) = self.interactive_name(&key) {
-                return name;
-            }
-            if let Some(model) = self.host.notebooks.model(&key) {
-                return crate::notebook::label(&model.uri);
-            }
-        }
         match self.search_editors.get(&editor.document().path).filter(|_| editor.document().scheme == SEARCH_EDITOR_SCHEME) {
             Some(search_editor) => search_editor_name(search_editor.backing_file.as_deref(), &search_editor.config.query),
             None if editor.document().scheme == "untitled" => crate::untitled::name(editor, self.untitled_names_from_content()),
@@ -142,7 +132,6 @@ impl Workbench {
                 self.local_history_labels.get(&editor.document().path).cloned().unwrap_or_else(|| editor.document().name())
             }
             None if editor.document().scheme == super::extension_editor::EXTENSION_EDITOR_SCHEME => self.extension_editor_name(&editor.document().path),
-            None if editor.document().scheme == super::welcome_page::WALKTHROUGH_SCHEME => self.walkthrough_editor_name(&editor.document().path),
             None if editor.document().scheme == super::modal_editor_group::PREFERENCES_EDITOR_SCHEME => match editor.document().path.to_str() {
                 Some(super::modal_editor_group::SETTINGS_EDITOR_PATH) => crate::nls::localize_key(Some("vs/workbench/services/preferences/common/preferencesEditorInput#settingsEditor2InputName"), "Settings").into_owned(),
                 Some(super::modal_editor_group::PROFILES_EDITOR_PATH) => crate::nls::localize_key(Some("vs/workbench/contrib/userDataProfile/browser/userDataProfilesEditor#userDataProfiles"), "Profiles").into_owned(),

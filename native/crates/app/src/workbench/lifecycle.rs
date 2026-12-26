@@ -53,9 +53,7 @@ impl Workbench {
     /// The names of the modified working copies (`workingCopyService.modifiedWorkingCopies`): dirty editors, then
     /// dirty notebooks, whose tabs are not dirty editors.
     fn modified_working_copy_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.dirty_editors_in_groups().into_iter().map(|(group, index)| self.editor_name(&self.group_editors(group)[index])).collect();
-        names.extend(self.host.notebooks.models.iter().filter(|model| model.dirty).map(|model| crate::notebook::label(&model.uri)));
-        names
+        self.dirty_editors_in_groups().into_iter().map(|(group, index)| self.editor_name(&self.group_editors(group)[index])).collect()
     }
     pub(super) fn register_lifecycle_commands(&mut self) {
         // menubar.ts: the Quit item asks first with `window.confirmBeforeClose`; the command itself does not.
@@ -137,7 +135,6 @@ impl Workbench {
         self.save_editor_part_state();
         self.save_suggest_memory();
         self.save_code_lens_cache();
-        self.save_pending_comments();
     }
 
     /// The `onBeforeShutdown` vetoes of this window: true when one vetoed. A shutdown asked while another runs is
@@ -440,9 +437,7 @@ async fn confirm_before_shutdown(workbench: &WeakEntity<Workbench>, cx: &mut Asy
         ConfirmResult::Save => {
             let Ok(saves) = workbench.update(cx, |workbench, cx| {
                 let dirty = workbench.dirty_editors_in_groups();
-                let mut saves: Vec<_> = dirty.into_iter().map(|(group, index)| workbench.with_group(group, |workbench| workbench.save_editor(index, cx))).collect();
-                saves.extend(workbench.save_dirty_notebook_editors(cx));
-                saves
+                dirty.into_iter().map(|(group, index)| workbench.with_group(group, |workbench| workbench.save_editor(index, cx))).collect::<Vec<_>>()
             }) else {
                 return false;
             };
@@ -454,7 +449,6 @@ async fn confirm_before_shutdown(workbench: &WeakEntity<Workbench>, cx: &mut Asy
                 for (group, index) in workbench.dirty_editors_in_groups() {
                     workbench.with_group(group, |workbench| workbench.revert_editor(index, cx));
                 }
-                workbench.revert_dirty_notebooks(cx);
             });
             false
         }

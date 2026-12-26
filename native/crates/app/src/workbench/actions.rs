@@ -100,7 +100,6 @@ impl Workbench {
                     workbench.revert_and_close_untitled(dirty, cx);
                 });
             }
-            workbench.revert_dirty_notebooks(cx);
             Outcome::done()
         });
         // editorActions.ts RevertAndCloseEditorAction: discard even when another group shows the
@@ -191,9 +190,7 @@ impl Workbench {
     /// editorService.ts `saveAll`: the dirty editors of every group, untitled ones only with `include_untitled`.
     pub(super) fn save_all_editors(&mut self, include_untitled: bool, cx: &mut Context<Self>) -> Vec<oneshot::Receiver<bool>> {
         let dirty: Vec<(u32, usize)> = self.dirty_editors_in_groups().into_iter().filter(|&(group, index)| include_untitled || self.group_editors(group)[index].document().scheme != "untitled").collect();
-        let mut saves: Vec<_> = dirty.into_iter().map(|(group, index)| self.with_group(group, |workbench| workbench.save_editor(index, cx))).collect();
-        saves.extend(self.save_dirty_notebooks(cx));
-        saves
+        dirty.into_iter().map(|(group, index)| self.with_group(group, |workbench| workbench.save_editor(index, cx))).collect()
     }
 
     pub(super) fn dirty_editors(&self) -> Vec<usize> {
@@ -225,12 +222,10 @@ impl Workbench {
     /// dirtyFilesIndicator.ts: the explorer's badge counts the dirty working copies, each resource once (a split
     /// editor's copy in another group is the same working copy), notebooks included.
     pub(super) fn dirty_working_copy_count(&self) -> u64 {
-        let text_editors = self.editors.all_editors().filter(|editor| editor.document().scheme != crate::notebook::NOTEBOOK_EDITOR_SCHEME);
-        let mut resources: Vec<_> = text_editors.filter(|editor| editor.is_dirty()).map(|editor| (editor.document().scheme.clone(), editor.document().path.clone())).collect();
+        let mut resources: Vec<_> = self.editors.all_editors().filter(|editor| editor.is_dirty()).map(|editor| (editor.document().scheme.clone(), editor.document().path.clone())).collect();
         resources.sort_unstable();
         resources.dedup();
-        let notebooks = self.host.notebooks.models.iter().filter(|model| model.dirty).count();
-        (resources.len() + notebooks) as u64
+        resources.len() as u64
     }
 
     /// The active group's editors after its sticky ones (`getEditors(SEQUENTIAL, { excludeSticky: true })`).
@@ -511,14 +506,7 @@ impl Workbench {
 
     /// The tab's working copy is dirty: its text model, or a notebook tab's notebook.
     fn tab_is_dirty(&self, index: usize) -> bool {
-        let editor = &self.editors.editors[index];
-        match editor.document().scheme == crate::notebook::NOTEBOOK_EDITOR_SCHEME {
-            true => {
-                let key = editor.document().path.to_string_lossy().into_owned();
-                self.host.notebooks.model(&key).is_some_and(|model| model.dirty) && !self.is_scratchpad_repl(&key)
-            }
-            false => editor.is_dirty(),
-        }
+        self.editors.editors[index].is_dirty()
     }
 
     /// Reverts `dirty` (ConfirmResult.DONT_SAVE), then closes the sorted `indices` from last to first.
@@ -553,10 +541,6 @@ impl Workbench {
             }
             super::webview_panels::WEBVIEW_PANEL_SCHEME => {
                 self.revert_custom_document(&path, cx);
-                false
-            }
-            crate::notebook::NOTEBOOK_EDITOR_SCHEME => {
-                self.revert_notebook(&path.to_string_lossy(), cx);
                 false
             }
             _ => {

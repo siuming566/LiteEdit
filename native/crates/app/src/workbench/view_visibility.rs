@@ -37,7 +37,6 @@ pub(super) fn container_storage_id(container: &str) -> String {
         generated if super::view_locations::is_generated_container(generated) => format!("{generated}.state"),
         // The panel containers' `storageId`s (markers.contribution.ts, output.contribution.ts, ...).
         super::problems_view::MARKERS_CONTAINER_ID | super::output_view::OUTPUT_VIEW_ID | super::refactor_preview::REFACTOR_PREVIEW_ID => container.into(),
-        super::comments_view::COMMENTS_VIEW_ID => "Comments".into(),
         other => format!("workbench.view.extension.{other}.state"),
     }
 }

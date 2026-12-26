@@ -69,7 +69,6 @@ impl Workbench {
         if !change.is_empty() {
             self.host.send_configuration_change(&self.settings.lock().unwrap(), &change);
         }
-        self.restore_pending_comments();
         self.reset_part_grid();
         self.restore_active_side_bar_container();
         let stored = self.workspace_storage.lock().unwrap().get(HISTORY_STORAGE_KEY).map(str::to_owned);
@@ -102,10 +101,7 @@ impl Workbench {
         // that file, not the webview panel's placeholder). shortcut: a custom editor of another scheme keeps its placeholder,
         // and reopening an entry uses the file's default editor, so a custom editor picked with Reopen With reopens in the
         // default one where upstream reopens the same editor; upgrade when the history holds editor inputs.
-        let path = match self.active_notebook_resource() {
-            Some((_, path)) => path,
-            None => self.webview_resource(&editor.document().path).unwrap_or_else(|| editor.document().path.clone()),
-        };
+        let path = self.webview_resource(&editor.document().path).unwrap_or_else(|| editor.document().path.clone());
         if self.quick_access.editor_history.entries.first() == Some(&path) || self.history_exclude_matcher()(&path, None) {
             return;
         }

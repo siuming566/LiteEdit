@@ -129,7 +129,7 @@ impl UndoElement {
             UndoElement::Model(element) => vec![element.resource()],
             UndoElement::MultiModel(multi) => multi.resources(),
             UndoElement::File(undo) => undo.resources().into_iter().map(|resource| (super::uri_string("file", std::path::Path::new(&resource.path)), resource.path)).collect(),
-            UndoElement::Cells { notebook: uri, .. } | UndoElement::CustomEdit { resource: uri, .. } => vec![(crate::notebook::uri_string(uri), uri["path"].as_str().unwrap_or_default().to_owned())],
+            UndoElement::Cells { notebook: uri, .. } | UndoElement::CustomEdit { resource: uri, .. } => vec![(crate::liteedit::uri_string(uri), uri["path"].as_str().unwrap_or_default().to_owned())],
             UndoElement::MergeHandled { scheme, path, .. } => vec![(super::uri_string(scheme, path), path.to_string_lossy().into_owned())],
         }
     }

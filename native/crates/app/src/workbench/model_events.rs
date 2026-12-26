@@ -121,7 +121,6 @@ impl Workbench {
         let search = self.search_model_changed(&scheme, &path);
         self.language_detection_content_changed(&scheme, &path, cx);
         self.semantic_tokens_content_changed(&uri_string(&scheme, &path), cx);
-        self.cell_status_bar_content_changed(&scheme, &path, cx);
         search
     }
 
@@ -179,14 +178,9 @@ impl Workbench {
         if scheme == "untitled" {
             self.host.send_tabs(&self.editors);
         }
-        // commentReply.ts `onDidChangeModelContent`: the comment editor grows or shrinks by its lines.
-        if scheme == super::comments::INPUT_SCHEME {
-            self.sync_comment_widgets();
-        }
         self.schedule_keybinding_marks(cx);
         self.schedule_unsupported_settings_markers(cx);
         self.code_lens_content_changed(cx);
-        self.refresh_commenting_ranges(true, cx);
         self.inlay_hints_content_changed(cx);
         self.color_detector_content_changed(cx);
         self.color_picker_content_changed(cx);

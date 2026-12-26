@@ -59,21 +59,8 @@ impl Workbench {
         for panel in self.webview_panels.panels.iter().filter(|panel| panel.editor.is_some()) {
             vetoes.push(crate::nls::localize_args("vs/workbench/contrib/customEditor/common/customTextEditorModel#vetoExtHostRestart", "An extension provided text editor for '{0}' is still open that would close otherwise.", &[&panel.title]));
         }
-        // notebookEditorInput.ts: a dirty notebook vetoes unless it saves.
-        let dirty: Vec<String> = self.host.notebooks.models.iter().filter(|model| model.dirty).map(|model| model.uri_string()).collect();
-        let mut saves = Vec::new();
-        for key in dirty {
-            let name = key.rsplit('/').next().unwrap_or_default();
-            let veto = crate::nls::localize_args("vs/workbench/contrib/notebook/common/notebookEditorInput#vetoExtHostRestart", "An extension provided notebook for '{0}' could not be saved.", &[name]);
-            saves.push((self.save_notebook_editor(&key, cx), veto));
-        }
         let reason = reason.to_owned();
         cx.spawn_in(window, async move |workbench, cx| {
-            for (saved, veto) in saves {
-                if saved.await != Ok(true) {
-                    vetoes.push(veto);
-                }
-            }
             let mut reasons: Vec<String> = Vec::new();
             for veto in vetoes {
                 if !reasons.contains(&veto) {
