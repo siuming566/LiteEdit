@@ -2,6 +2,10 @@
 
 A lightweight Windows x64 text editor derived from [RSCode v1.151.0.6](https://github.com/rokartur/rscode/tree/408c9e284dbfa3ce12127391db5fb3cbb55e3b5d). Built in Rust/GPUI with no Bun, Node.js, or WebView2 runtime.
 
+[![Download LiteEdit for Windows x64](docs/download-windows.svg)](https://github.com/siuming566/LiteEdit/releases/download/v0.2.0/LiteEdit-win-x64.zip)
+
+[v0.2.0 · Release notes](https://github.com/siuming566/LiteEdit/releases/tag/v0.2.0) · Portable ZIP · 24.3 MiB · No WebView2 or Node.js required
+
 ## Features
 
 - **Core editor:** syntax highlighting (TextMate grammars, no Wasm runtime), multi-cursor, breadcrumbs, minimap, CRLF/LF preservation, UTF-8/Unicode path support.
@@ -17,17 +21,15 @@ A lightweight Windows x64 text editor derived from [RSCode v1.151.0.6](https://g
 
 ## Screenshots
 
-### Side-by-side Diff
-![LiteEdit side-by-side diff view](docs/screenshots/diff-view.png)
+| Side-by-side Diff | Native Markdown Preview |
+| --- | --- |
+| [![LiteEdit side-by-side diff view](docs/screenshots/diff-view.png)](docs/screenshots/diff-view.png) | [![LiteEdit native Markdown preview](docs/screenshots/markdown-preview.png)](docs/screenshots/markdown-preview.png) |
 
-### Native Markdown Preview
-![LiteEdit native Markdown preview](docs/screenshots/markdown-preview.png)
+| Native Image Preview | Native PDF Preview (Windows) |
+| --- | --- |
+| [![LiteEdit native image preview](docs/screenshots/image-preview.png)](docs/screenshots/image-preview.png) | [![LiteEdit native PDF preview](docs/screenshots/pdf-preview.png)](docs/screenshots/pdf-preview.png) |
 
-### Native Image Preview
-![LiteEdit native image preview](docs/screenshots/image-preview.png)
-
-### Native PDF Preview (Windows)
-![LiteEdit native PDF preview](docs/screenshots/pdf-preview.png)
+Select any screenshot to view it at full size.
 
 ## Usage (Windows Portable)
 
