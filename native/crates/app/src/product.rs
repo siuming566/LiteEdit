@@ -41,6 +41,16 @@ pub fn load(root: &Path, bundled: bool) {
             product["version"] = version;
         }
     }
+    if product["commit"].as_str().is_none_or(str::is_empty)
+        && let Some(commit) = option_env!("LITEEDIT_COMMIT").filter(|s| !s.is_empty())
+    {
+        product["commit"] = Value::String(commit.to_owned());
+    }
+    if product["date"].as_str().is_none_or(str::is_empty)
+        && let Some(date) = option_env!("LITEEDIT_BUILD_DATE").filter(|s| !s.is_empty())
+    {
+        product["date"] = Value::String(date.to_owned());
+    }
     let _ = PRODUCT.set(product);
 }
 

@@ -7,7 +7,8 @@
     "linuxDesktopName": "org.liteedit.editor",
     "linuxIconName": "liteedit",
     "urlProtocol": "liteedit",
-    "release": 6,
+    "version": "0.3.0",
+    "release": 0,
     "updateUrl": "",
     "extensionStores": [],
     "builtInExtensions": []

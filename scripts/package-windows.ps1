@@ -69,6 +69,22 @@ try {
             }
         }
     }
+    # Stamp build commit and UTC timestamp into packaged product.json
+    $commit = if ($env:GITHUB_SHA) { $env:GITHUB_SHA.Trim() } else { (git -C $RepoRoot rev-parse HEAD 2>$null | Out-String).Trim() }
+    if ($commit) {
+        if ($baseProduct.PSObject.Properties["commit"]) {
+            $baseProduct.commit = $commit
+        } else {
+            $baseProduct | Add-Member -MemberType NoteProperty -Name "commit" -Value $commit
+        }
+    }
+    $buildDate = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+    if ($baseProduct.PSObject.Properties["date"]) {
+        $baseProduct.date = $buildDate
+    } else {
+        $baseProduct | Add-Member -MemberType NoteProperty -Name "date" -Value $buildDate
+    }
+
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [IO.File]::WriteAllText((Join-Path $AppTemp "product.json"), ($baseProduct | ConvertTo-Json -Depth 20), $utf8NoBom)
 

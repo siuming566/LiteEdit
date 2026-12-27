@@ -29,6 +29,7 @@ fn main() {
         }
     }
     std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("nls_index.tsv"), index).unwrap();
+    emit_build_metadata();
     match std::env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
         "macos" => {
             embed_info_plist();
@@ -37,6 +38,55 @@ fn main() {
         "windows" => embed_windows_resources(&vscode),
         _ => {}
     }
+}
+
+/// Emits compile-time commit hash and UTC ISO-8601 build date for product metadata fallback.
+fn emit_build_metadata() {
+    let repo_root = manifest_dir().join("../../..");
+    println!("cargo::rerun-if-env-changed=GITHUB_SHA");
+    let git_head = repo_root.join(".git/HEAD");
+    if git_head.exists() {
+        println!("cargo::rerun-if-changed={}", git_head.display());
+    }
+    let commit = std::env::var("GITHUB_SHA")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            std::process::Command::new("git")
+                .args(["-C", &repo_root.to_string_lossy(), "rev-parse", "HEAD"])
+                .output()
+                .ok()
+                .filter(|out| out.status.success())
+                .and_then(|out| String::from_utf8(out.stdout).ok())
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+        });
+    if let Some(commit) = commit {
+        println!("cargo::rustc-env=LITEEDIT_COMMIT={commit}");
+    }
+    println!("cargo::rustc-env=LITEEDIT_BUILD_DATE={}", utc_iso8601_now());
+}
+
+fn utc_iso8601_now() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    let days = secs.div_euclid(86_400);
+    let secs_of_day = secs.rem_euclid(86_400);
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+    // Howard Hinnant's civil_from_days algorithm.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
 /// The executable's icon and version resource (resources/win32/code.ico and the VERSIONINFO electron.rc fills):
@@ -50,11 +100,18 @@ fn embed_windows_resources(vscode: &Path) {
     }
     let product: serde_json::Value = serde_json::from_slice(&std::fs::read(port.join("product.json")).unwrap()).unwrap();
     let package: serde_json::Value = serde_json::from_slice(&std::fs::read(&upstream_package).unwrap()).unwrap();
-    let version = format!("{}.{}", package["version"].as_str().unwrap(), product["release"]);
+    let base_version = product["version"].as_str().or_else(|| package["version"].as_str()).unwrap();
+    let release = product["release"].as_u64().unwrap_or(0);
+    let version = if release > 0 { format!("{base_version}.{release}") } else { base_version.to_owned() };
     let name = product["nameLong"].as_str().unwrap();
     let executable = product["applicationName"].as_str().unwrap();
     let icon = port.join("AppIcon.ico").display().to_string().replace('\\', "/");
-    let numbers = version.replace('.', ",");
+    let numeric = version.split('-').next().unwrap_or(&version);
+    let mut parts: Vec<&str> = numeric.split('.').take(4).collect();
+    while parts.len() < 4 {
+        parts.push("0");
+    }
+    let numbers = parts.join(",");
     let rc = format!(
         "1 ICON \"{icon}\"\n1 VERSIONINFO\nFILEVERSION {numbers}\nPRODUCTVERSION {numbers}\nBEGIN\n  BLOCK \"StringFileInfo\"\n  BEGIN\n    BLOCK \"040904B0\"\n    BEGIN\n      VALUE \"CompanyName\", \"{name}\"\n      VALUE \"FileDescription\", \"{name}\"\n      VALUE \"FileVersion\", \"{version}\"\n      VALUE \"InternalName\", \"{executable}\"\n      VALUE \"OriginalFilename\", \"{executable}.exe\"\n      VALUE \"ProductName\", \"{name}\"\n      VALUE \"ProductVersion\", \"{version}\"\n    END\n  END\n  BLOCK \"VarFileInfo\"\n  BEGIN\n    VALUE \"Translation\", 0x409, 1200\n  END\nEND\n"
     );

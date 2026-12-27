@@ -1386,28 +1386,38 @@ impl Workbench {
         let zones_above: f32 = zones.iter().filter(|zone| zone.0 == lines.start).map(|zone| zone.1).sum();
         let lines_top = editor.line_top(lines.start, viewport) - zones_above - editor.scroll.top;
         let first_line = lines.start;
+        let end_line = lines.end;
         let mut rows = Vec::new();
         // The glide's overlay is drawn over these rows (`cursor_glide_overlay`).
         self.cursor_glide.borrow_mut().in_text_area = Some(editor.model_id);
         let drawn_lines = self.editor_lines(editor, lines, metrics, window, cx);
         self.cursor_glide.borrow_mut().in_text_area = None;
+        let mut zone_row = |zone: &(usize, f32, u32)| {
+            let body = self.view_zone_body(editor, zone.2, zone.1, metrics.content_left(), cx);
+            if self.suppresses_mouse_down(editor, zone.2) {
+                // mouseTarget.ts `_getZoneAtCoord`: the upper half presses the end of the line above, the lower half the start of the line below.
+                let line_below = zone.0;
+                let (upper, lower) = if line_below == 0 {
+                    ((0, 0.), (0, 0.))
+                } else if line_below >= view_line_count {
+                    let last = view_line_count.saturating_sub(1);
+                    ((last, f32::MAX), (last, f32::MAX))
+                } else {
+                    ((line_below - 1, f32::MAX), (line_below, 0.))
+                };
+                return body.child(self.zone_press_half(upper, cx).top_0()).child(self.zone_press_half(lower, cx).bottom_0());
+            }
+            body.on_mouse_down(MouseButton::Left, |_, window, cx| {
+                cx.stop_propagation();
+                window.blur(cx);
+            })
+        };
         for (index, row) in drawn_lines.into_iter().enumerate() {
             // mouseHandler.ts: a press on a view zone (CONTENT_VIEW_ZONE) leaves the cursor and, not prevented, blurs the textarea.
-            rows.extend(zones.iter().filter(|zone| zone.0 == first_line + index).map(|zone| {
-                let body = self.view_zone_body(editor, zone.2, zone.1, metrics.content_left(), cx);
-                if self.suppresses_mouse_down(editor, zone.2) {
-                    // mouseTarget.ts `_getZoneAtCoord`: the upper half presses the end of the line above, the lower half the start of the line below.
-                    let line_below = zone.0;
-                    let (upper, lower) = if line_below > 0 { ((line_below - 1, f32::MAX), (line_below, 0.)) } else { ((line_below, 0.), (line_below, 0.)) };
-                    return body.child(self.zone_press_half(upper, cx).top_0()).child(self.zone_press_half(lower, cx).bottom_0());
-                }
-                body.on_mouse_down(MouseButton::Left, |_, window, cx| {
-                    cx.stop_propagation();
-                    window.blur(cx);
-                })
-            }));
+            rows.extend(zones.iter().filter(|zone| zone.0 == first_line + index).map(&mut zone_row));
             rows.push(row);
         }
+        rows.extend(zones.iter().filter(|zone| zone.0 == end_line).map(&mut zone_row));
         let minimap_width = self.minimap.info.as_ref().map_or(0., |(info, _)| info.width as f32);
         let margin_shift = self.minimap.info.as_ref().map_or(0., |(info, _)| info.margin_shift() as f32);
         let shifted = || div().absolute().top_0().bottom_0().left(px(margin_shift)).right_0();

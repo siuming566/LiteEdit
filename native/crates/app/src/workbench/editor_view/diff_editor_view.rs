@@ -1219,16 +1219,21 @@ pub(super) fn diagonal_fill(color: Rgba) -> gpui::Canvas<()> {
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            let (left, top) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
-            let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-            window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                let mut x = -height - (left.rem_euclid(4.));
-                while x < width {
+            let clipped = bounds.intersect(&window.content_mask().bounds);
+            if clipped.is_empty() {
+                return;
+            }
+            let top = f32::from(bounds.origin.y);
+            let (c_left, c_top) = (f32::from(clipped.origin.x), f32::from(clipped.origin.y));
+            let (c_width, c_height) = (f32::from(clipped.size.width), f32::from(clipped.size.height));
+            window.with_content_mask(Some(gpui::ContentMask { bounds: clipped }), |window| {
+                let mut x = -c_height - (c_left + c_top - top).rem_euclid(4.);
+                while x < c_width {
                     let mut path = PathBuilder::fill();
-                    path.move_to(point(px(left + x), px(top + height)));
-                    path.line_to(point(px(left + x + 2.), px(top + height)));
-                    path.line_to(point(px(left + x + 2. + height), px(top)));
-                    path.line_to(point(px(left + x + height), px(top)));
+                    path.move_to(point(px(c_left + x), px(c_top + c_height)));
+                    path.line_to(point(px(c_left + x + 2.), px(c_top + c_height)));
+                    path.line_to(point(px(c_left + x + 2. + c_height), px(c_top)));
+                    path.line_to(point(px(c_left + x + c_height), px(c_top)));
                     path.close();
                     if let Ok(path) = path.build() {
                         window.paint_path(path, color);

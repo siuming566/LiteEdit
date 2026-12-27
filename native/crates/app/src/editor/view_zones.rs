@@ -135,12 +135,12 @@ impl OpenEditor {
         ((offset - above) / viewport.line_height).floor() as usize
     }
 
-    /// The zones and where they go between the lines `lines`: the zones under each view line before the last, and
-    /// those above the first line when `lines` starts there, with their ids.
+    /// The zones above `lines.start`, between the lines in `lines`, and after the last line in `lines` (at
+    /// `lines.end`), with their ids.
     pub fn zones_between(&self, lines: std::ops::Range<usize>) -> Vec<(usize, f32, u32)> {
         let mut zones: Vec<(usize, f32, u32)> = self.view_zones.iter().filter_map(|zone| Some((self.zone_view_position(zone)?, zone.height, zone.id))).collect();
         zones.sort_by_key(|zone| zone.0);
-        zones.into_iter().filter(|zone| (zone.0 > lines.start || zone.0 == lines.start && lines.start == 0) && zone.0 < lines.end).collect()
+        zones.into_iter().filter(|zone| zone.0 >= lines.start && zone.0 <= lines.end).collect()
     }
 
     /// A zone follows its anchor like a decoration with `NeverGrowsWhenTypingAtEdges`.
@@ -171,7 +171,18 @@ mod tests {
         assert_eq!(editor.view_line_at(2. * LINE_HEIGHT + 50. + LINE_HEIGHT + 1., VIEWPORT), 3);
         assert_eq!(editor.view_line_at(LINE_HEIGHT + 1., VIEWPORT), 1);
         assert_eq!(editor.zones_between(0..4), vec![(2, 50., id)]);
-        assert_eq!(editor.zones_between(2..4), vec![]);
+        assert_eq!(editor.zones_between(2..4), vec![(2, 50., id)]);
+        assert_eq!(editor.zones_between(3..4), vec![]);
+        assert_eq!(editor.zones_between(0..2), vec![(2, 50., id)]);
+        assert_eq!(editor.zones_between(0..1), vec![]);
+    }
+
+    #[test]
+    fn a_zone_after_the_last_line_is_included_at_the_end() {
+        let mut editor = editor("a\nb\nc\nd", "\n");
+        let id = editor.add_view_zone(Some(Position::new(3, 0)), 30.);
+        assert_eq!(editor.zones_between(0..4), vec![(4, 30., id)]);
+        assert_eq!(editor.zones_between(0..3), vec![]);
     }
 
     #[test]
