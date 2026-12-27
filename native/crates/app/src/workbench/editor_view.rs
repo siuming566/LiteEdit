@@ -143,6 +143,10 @@ impl Workbench {
             let path = editor.document().path.clone();
             return part.child(self.image_preview_body(&path, cx));
         }
+        if editor.document().scheme == "file" && super::pdf_preview::is_pdf_path(&editor.document().path) {
+            let path = editor.document().path.clone();
+            return part.child(self.pdf_preview_body(&path, cx));
+        }
         if self.editors.active_multi_diff().is_some() {
             return part;
         }

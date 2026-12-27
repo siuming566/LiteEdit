@@ -208,6 +208,7 @@ mod tree_view;
 mod file_decorations;
 mod image_preview;
 mod markdown_preview;
+mod pdf_preview;
 mod url_actions;
 pub(crate) mod url_handler;
 mod workspace_actions;

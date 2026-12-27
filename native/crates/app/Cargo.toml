@@ -62,6 +62,10 @@ security-framework = "3"
 same-file = "1"
 # GPUI's version, for the COM interfaces windows-sys lacks.
 windows = { version = "0.62", features = [
+    "Data_Pdf",
+    "Foundation",
+    "Storage",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Networking_NetworkListManager",
@@ -114,7 +118,6 @@ gdkx11 = "0.19"
 gtk = "0.19"
 openssl = "0.10"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
-webkit2gtk = { version = "3.1", features = ["v2_40"] }
 x11 = { version = "2", features = ["xlib"] }
 # The x11rb and xkbcommon gpui_platform_linux's X11 backend uses.
 x11rb = { version = "0.13", features = ["allow-unsafe-code", "xkb", "xtest"] }
