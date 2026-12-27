@@ -193,6 +193,23 @@ fn wait_until_deleted(marker: Option<&Path>, child: &mut std::process::Child) {
     }
 }
 
+/// Creates a user-only random marker file for `--wait` / `-w`.
+pub(crate) fn create_wait_marker() -> Option<PathBuf> {
+    let path = random_path("", 8);
+    create_user_only_file(&path).ok().map(|_| path)
+}
+
+/// Waits until `marker` is deleted by the running instance or the instance stops listening.
+pub(crate) fn wait_for_marker_deleted(marker: &Path, socket: &Path) {
+    while marker.exists() {
+        if !crate::launch::is_running(socket) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = std::fs::remove_file(marker);
+}
+
 /// extpath.ts `randomPath(tmpdir(), prefix, length)`.
 fn random_path(prefix: &str, length: usize) -> PathBuf {
     let name = crate::local_history::random_name(length);

@@ -219,8 +219,21 @@ fn main() -> anyhow::Result<()> {
         diagnostics::print_status(&socket);
         return Ok(());
     }
-    if launch::send_to_running_instance(&socket, &args, &working_dir) {
+    let wants_wait = args.iter().any(|arg| arg == "--wait" || arg == "-w") && !args.iter().any(|arg| arg == "--waitMarkerFilePath");
+    let wait_marker = wants_wait.then(cli::create_wait_marker).flatten();
+    let mut forward_args = args.clone();
+    if let Some(marker) = &wait_marker {
+        forward_args.push("--waitMarkerFilePath".into());
+        forward_args.push(marker.to_string_lossy().into_owned());
+    }
+    if launch::send_to_running_instance(&socket, &forward_args, &working_dir) {
+        if let Some(marker) = &wait_marker {
+            cli::wait_for_marker_deleted(marker, &socket);
+        }
         return Ok(());
+    }
+    if let Some(marker) = &wait_marker {
+        let _ = std::fs::remove_file(marker);
     }
     let launches = launch::listen(&socket);
     #[cfg(unix)]

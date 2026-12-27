@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 /// (`isLaunchedFromCli` of its `userEnv`), or a `--status` request answered with the
 /// main process diagnostics (main.ts asks the `diagnostics` channel of the same socket).
 pub enum Launch {
-    Open { args: Vec<String>, cwd: PathBuf, launched_from_cli: bool },
+    Open { args: Vec<String>, cwd: PathBuf, launched_from_cli: bool, ack: futures::channel::oneshot::Sender<()> },
     Status(futures::channel::oneshot::Sender<crate::diagnostics::MainDiagnostics>),
 }
 
@@ -96,6 +96,11 @@ pub fn send_to_running_instance(socket: &Path, args: &[String], cwd: &Path) -> b
     BufReader::new(stream).read_line(&mut answer).is_ok_and(|read| read > 0)
 }
 
+/// Whether a running instance is currently listening on `socket`.
+pub fn is_running(socket: &Path) -> bool {
+    Stream::connect(socket).is_ok()
+}
+
 /// `diagnosticsMainService.getMainDiagnostics` of the instance listening on `socket`; None when none listens.
 pub fn request_main_diagnostics(socket: &Path) -> Option<crate::diagnostics::MainDiagnostics> {
     let mut stream = Stream::connect(socket).ok()?;
@@ -141,9 +146,11 @@ pub fn listen(socket: &Path) -> Option<UnboundedReceiver<Launch>> {
                 let args = message["args"].as_array().into_iter().flatten().filter_map(|arg| arg.as_str().map(str::to_owned)).collect();
                 let cwd = PathBuf::from(message["cwd"].as_str().unwrap_or_default());
                 let launched_from_cli = message["launchedFromCli"] == true;
-                if sender.unbounded_send(Launch::Open { args, cwd, launched_from_cli }).is_err() {
+                let (ack, handled) = futures::channel::oneshot::channel();
+                if sender.unbounded_send(Launch::Open { args, cwd, launched_from_cli, ack }).is_err() {
                     return;
                 }
+                let _ = futures::executor::block_on(handled);
                 let _ = (&stream).write_all(b"ok\n");
             }
         })
@@ -156,7 +163,12 @@ pub fn handle_launches(mut launches: UnboundedReceiver<Launch>, cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Some(launch) = launches.next().await {
             let _ = cx.update(|cx| match launch {
-                Launch::Open { args, cwd, launched_from_cli } => crate::workbench::host::start_open_window(args, cwd, false, launched_from_cli, cx),
+                Launch::Open { args, cwd, launched_from_cli, ack } => {
+                    crate::workbench::host::start_open_window(args, cwd, false, launched_from_cli, cx);
+                    cx.defer(move |_| {
+                        let _ = ack.send(());
+                    });
+                }
                 Launch::Status(reply) => drop(reply.send(main_diagnostics(cx))),
             });
         }
@@ -240,9 +252,14 @@ mod tests {
         }
         let mut launches = listen(&socket).unwrap();
         let args = vec!["rscode".to_owned(), "folder".to_owned()];
-        assert!(send_to_running_instance(&socket, &args, Path::new("/tmp")));
-        let Some(Launch::Open { args: sent, cwd, .. }) = futures::executor::block_on(launches.next()) else { panic!("an open launch") };
+        let forward = std::thread::spawn({
+            let (socket, args) = (socket.clone(), args.clone());
+            move || send_to_running_instance(&socket, &args, Path::new("/tmp"))
+        });
+        let Some(Launch::Open { args: sent, cwd, ack, .. }) = futures::executor::block_on(launches.next()) else { panic!("an open launch") };
         assert_eq!((sent, cwd), (args, PathBuf::from("/tmp")));
+        let _ = ack.send(());
+        assert!(forward.join().unwrap());
         let request = std::thread::spawn({
             let socket = socket.clone();
             move || request_main_diagnostics(&socket)
