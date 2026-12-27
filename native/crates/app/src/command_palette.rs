@@ -303,6 +303,8 @@ pub fn menu(extensions: &[ScannedExtension]) -> Vec<MenuItem> {
         let category = Some(crate::product::name_short().to_owned());
         items.push(MenuItem { id: "update.showCurrentReleaseNotes".into(), title: crate::nls::localize_key(Some("vs/workbench/contrib/update/browser/update.contribution#showReleaseNotes"), "Show Release Notes").into_owned(), category, description: None, when: None, precondition: None, source: None });
     }
+    items.push(MenuItem { id: "markdown.showPreview".into(), title: "Open Preview".into(), category: Some("Markdown".into()), description: None, when: Expr::deserialize("editorLangId == 'markdown'"), precondition: None, source: None });
+    items.push(MenuItem { id: "markdown.showPreviewToSide".into(), title: "Open Preview to the Side".into(), category: Some("Markdown".into()), description: None, when: Expr::deserialize("editorLangId == 'markdown'"), precondition: None, source: None });
     // layoutActions.ts `ToggleMenubarAction` (f1), registered on Windows and Linux only, so the reference's dump, made on
     // macOS, has no item for it.
     #[cfg(not(target_os = "macos"))]

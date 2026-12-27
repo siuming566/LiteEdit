@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::Workbench;
 use super::host_requests::uri_parts;
 const TEXT_EDITOR_ID: &str = "default";
+const MARKDOWN_PREVIEW_EDITOR_ID: &str = "liteedit.markdown.preview";
 use super::hover::{HoverContent, HoverOptions};
 use crate::commands::Outcome;
 use crate::menus::MenuAction;
@@ -98,15 +99,28 @@ impl Workbench {
                 let current = diff.custom.as_ref().map_or(TEXT_EDITOR_ID, |custom| custom.view_type.as_str());
                 (modified.clone(), Some((original, modified)), current.to_owned())
             }
-            None => return None,
+            None => {
+                let editor = self.editors.pane_editor()?;
+                let doc = editor.document();
+                let current = if doc.scheme == super::markdown_preview::MARKDOWN_PREVIEW_SCHEME {
+                    MARKDOWN_PREVIEW_EDITOR_ID
+                } else {
+                    TEXT_EDITOR_ID
+                };
+                (doc.uri(), None, current.to_owned())
+            }
         };
         if self.editors.active_tab().is_some_and(|tab| self.editors.side_by_sides.contains_key(&tab.model_id) && !self.editors.plain_side_by_sides.contains(&tab.model_id)) {
             current = SPLIT_SETTINGS_EDITOR_ID.to_owned();
         }
         let (scheme, path) = uri_parts(&resource).ok()?;
         let is_diff = diff.is_some();
-        let mut editors: Vec<(String, String, String, u8, bool)> = Vec::new();
+        let mut editors: Vec<(String, String, String, u8, bool)> = vec![(TEXT_EDITOR_ID.to_owned(), "Text Editor".to_owned(), "Built-in".to_owned(), 0, false)];
         let (mut default_id, mut pattern) = (TEXT_EDITOR_ID.to_owned(), String::new());
+        if !is_diff && (scheme == super::markdown_preview::MARKDOWN_PREVIEW_SCHEME || self.editors.pane_editor().is_some_and(|e| e.document().language_id == "markdown")) {
+            editors.push((MARKDOWN_PREVIEW_EDITOR_ID.to_owned(), "Markdown Preview".to_owned(), "Built-in".to_owned(), 0, false));
+            pattern = "*.md".to_owned();
+        }
         if !is_diff && self.split_settings_enabled(scheme, &path) {
             (default_id, pattern) = (SPLIT_SETTINGS_EDITOR_ID.to_owned(), "**/settings.json".to_owned());
             editors.insert(0, (SPLIT_SETTINGS_EDITOR_ID.to_owned(), crate::nls::localize_key(Some("vs/workbench/contrib/preferences/common/preferencesContribution#splitSettingsEditorLabel"), "Split Settings Editor").into_owned(), "Built-in".to_owned(), 0, false));
@@ -242,7 +256,6 @@ impl Workbench {
             reopen.push(MenuAction::Command { id: reopen_id, title: title.clone(), enabled: true, checked: *id == types.current, alt });
             let default_command = format!("{SET_DEFAULT_PREFIX}{id}");
             let editor_id = id.clone();
-            let default_resource = types.resource.clone();
             self.commands.register(&default_command, move |workbench, _, window, cx| {
                 match workbench.available_editor_types(&[]) {
                     Some(types) => workbench.reopen_editor_type(&types, &editor_id, window, cx),
@@ -293,12 +306,26 @@ impl Workbench {
         if editor_id == SPLIT_SETTINGS_EDITOR_ID {
             return self.show_split_settings(&types.resource, window, cx);
         }
+        if editor_id == MARKDOWN_PREVIEW_EDITOR_ID {
+            self.open_markdown_preview(false, window, cx);
+            return Outcome::done();
+        }
+        if editor_id == TEXT_EDITOR_ID && current == MARKDOWN_PREVIEW_EDITOR_ID {
+            if let Ok((_, path)) = uri_parts(&types.resource) {
+                self.open_text_file("file", path.to_path_buf(), true, window, cx);
+            }
+            return Outcome::done();
+        }
         let _ = current;
         Outcome::done()
     }
 
     /// The Alt action: the resource opens with the editor in the group to the side, the source stays.
     fn open_editor_type_to_side(&mut self, resource: &Value, editor_id: &str, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
+        if editor_id == MARKDOWN_PREVIEW_EDITOR_ID {
+            self.open_markdown_preview(true, window, cx);
+            return Outcome::done();
+        }
         self.activate_column(&json!(-2), None);
         if let Ok(uri) = crate::uri::Uri::from_json(resource) {
             self.open_file(std::path::PathBuf::from(uri.fs_path()), true, window, cx);

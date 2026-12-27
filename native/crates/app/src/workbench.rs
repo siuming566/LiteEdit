@@ -206,6 +206,8 @@ mod unicode_highlight;
 mod unusual_line_terminators;
 mod tree_view;
 mod file_decorations;
+mod image_preview;
+mod markdown_preview;
 mod url_actions;
 pub(crate) mod url_handler;
 mod workspace_actions;
@@ -985,6 +987,7 @@ impl Workbench {
         workbench.register_history_actions();
         workbench.register_search_editor_actions();
         workbench.register_search_editor_widget_actions();
+        workbench.register_markdown_preview_commands();
         workbench.register_file_participant_commands();
         workbench.register_keybindings_editor_commands();
         workbench.register_settings_editor_commands();

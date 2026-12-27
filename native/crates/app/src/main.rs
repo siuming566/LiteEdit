@@ -1372,10 +1372,8 @@ fn prepare_user_data(override_dir: Option<&str>) -> anyhow::Result<PathBuf> {
         (None, Some(portable)) => portable.join("user-data"),
         (None, None) => {
             let home = home_dir().context("HOME or USERPROFILE is not set")?;
-            // Artur: all user data lives in ~/.rscode, product.json `dataFolderName`.
-            let dir = home.join(".rscode");
-            move_legacy_user_data(&home.join(".vsrustium"), &dir)?;
-            dir
+            let folder = product::get("dataFolderName").as_str().unwrap_or(".liteedit");
+            home.join(folder)
         }
     };
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;

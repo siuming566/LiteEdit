@@ -1154,5 +1154,7 @@
 {"key":"up","command":"selectPrevCodeAction","when":"codeActionMenuVisible","weight":1100},
 {"key":"space","command":"toggleSectionCodeAction","when":"codeActionMenuVisible && !codeActionMenuFilterFocused","weight":1100},
 {"key":"escape","command":"clearFilterCodeActionWidget","when":"codeActionMenuFilterFocused && codeActionMenuVisible","weight":1101},
-{"key":"escape","command":"diffEditor.exitCompareMove","when":"comparingMovedCode","weight":10000}
+{"key":"escape","command":"diffEditor.exitCompareMove","when":"comparingMovedCode","weight":10000},
+{"key":"ctrl+shift+v","command":"markdown.showPreview","when":"!notebookEditorFocused && editorLangId == 'markdown'","weight":200},
+{"key":"ctrl+k v","command":"markdown.showPreviewToSide","when":"!notebookEditorFocused && editorLangId == 'markdown'","weight":200}
 ]

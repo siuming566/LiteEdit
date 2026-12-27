@@ -135,6 +135,14 @@ impl Workbench {
         if editor.document().scheme == super::modal_editor_group::PREFERENCES_EDITOR_SCHEME {
             return part.children(preferences);
         }
+        if editor.document().scheme == super::markdown_preview::MARKDOWN_PREVIEW_SCHEME {
+            let path = editor.document().path.clone();
+            return part.child(self.markdown_preview_body(&path, window, cx));
+        }
+        if editor.document().scheme == "file" && super::image_preview::is_image_path(&editor.document().path) {
+            let path = editor.document().path.clone();
+            return part.child(self.image_preview_body(&path, cx));
+        }
         if self.editors.active_multi_diff().is_some() {
             return part;
         }
@@ -456,7 +464,8 @@ impl Workbench {
             }
         });
         let toggle_layout = self.editors.side_group().is_some().then(|| ("workbench.action.toggleSplitEditorInGroupLayout", Vec::new()));
-        for (order, icon, title, action) in [(1., "go-to-file", "Open Settings (UI)", settings_ui), (f64::MAX, "editor-layout", "Toggle Layout", toggle_layout)] {
+        let md_preview = pane.filter(|editor| editor.document().language_id == "markdown" && editor.document().scheme != super::markdown_preview::MARKDOWN_PREVIEW_SCHEME).map(|_| ("markdown.showPreviewToSide", Vec::new()));
+        for (order, icon, title, action) in [(1., "go-to-file", "Open Settings (UI)", settings_ui), (1., "open-preview", "Open Preview to the Side", md_preview), (f64::MAX, "editor-layout", "Toggle Layout", toggle_layout)] {
             if let Some((command, args)) = action {
                 let button = self.icon(icon, 22., 16., foreground).id(title).debug_selector(move || command.into()).cursor_pointer().on_click(cx.listener(move |workbench, _, window, cx| drop(workbench.execute_command(command, args.clone(), window, cx))));
                 actions.push((order, self.title_action(bar, &actions.len().to_string(), button, cx)));
@@ -615,7 +624,7 @@ impl Workbench {
         // `getTitle(Verbosity.LONG)`: a search editor's and a webview's is its name.
         let title = match (self.editors.diffs.get(&editor.model_id), editor.document().scheme.as_str()) {
             (Some(diff), _) => diff.title(|side| crate::quick_input::path_label(crate::editor::split_query(&side.scheme, &side.path).0, None)),
-            (None, SEARCH_EDITOR_SCHEME | MULTI_DIFF_EDITOR_SCHEME) => self.editor_name(editor),
+            (None, SEARCH_EDITOR_SCHEME | super::markdown_preview::MARKDOWN_PREVIEW_SCHEME | MULTI_DIFF_EDITOR_SCHEME) => self.editor_name(editor),
             // labels.ts: an untitled label's title is its name and its path.
             (None, "untitled") if !editor.text_model().associated_file => match self.untitled_description(editor) {
                 Some(path) => format!("{} \u{2022} {path}", self.editor_name(editor)),
@@ -1063,6 +1072,9 @@ impl Workbench {
         // `MultiDiffEditorInput.getIcon`.
         if document.scheme == MULTI_DIFF_EDITOR_SCHEME {
             return self.predefined_file_icon("diff-multiple", line_height, foreground);
+        }
+        if document.scheme == super::markdown_preview::MARKDOWN_PREVIEW_SCHEME {
+            return self.predefined_file_icon("open-preview", line_height, foreground);
         }
         self.file_icons.as_ref()?.file_icon(&document.path, &document.language_id, self.theme.kind, 13., line_height, foreground)
     }

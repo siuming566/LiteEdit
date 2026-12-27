@@ -93,8 +93,8 @@ impl Workbench {
                         Some(first) => format!("{}.", first + index as u64),
                         None => "\u{2022}".to_owned(),
                     };
-                    let item = self.markdown_blocks(&format!("{id}-{index}"), item, style, model_language, cx).flex_1().gap(px(0.));
-                    list = list.child(div().flex().child(div().absolute().ml(px(-20.)).w(px(16.)).flex().justify_end().child(marker)).child(item));
+                    let item = self.markdown_blocks(&format!("{id}-{index}"), item, style, model_language, cx).flex_1().min_w_0().gap(px(0.));
+                    list = list.child(div().flex().min_w_0().child(div().absolute().ml(px(-20.)).w(px(16.)).flex().justify_end().child(marker)).child(item));
                 }
                 list
             }
