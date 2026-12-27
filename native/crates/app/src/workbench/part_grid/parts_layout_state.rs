@@ -173,7 +173,7 @@ impl Workbench {
     /// The container the side bar shows, or showed last: the Extensions viewlet is no container in the port.
     pub(in crate::workbench) fn side_bar_active_container(&self) -> Option<&'static str> {
         match self.side_bar_view {
-            super::super::search_view::SideBarView::Extensions => Some(super::super::extensions_view::VIEWLET_ID),
+            super::super::search_view::SideBarView::Extensions => Some("workbench.view.extensions"),
             _ => self.side_bar_container(),
         }
     }
@@ -181,7 +181,7 @@ impl Workbench {
     /// layout.ts `canShowPaneComposite`: the container is registered in the part.
     pub(in crate::workbench) fn part_shows_container(&self, part: Part, id: &str) -> bool {
         match part {
-            Part::SideBar => self.containers_in(Part::SideBar).contains(&id) || id == super::super::extensions_view::VIEWLET_ID && self.container_location(id) == Part::SideBar,
+            Part::SideBar => self.containers_in(Part::SideBar).contains(&id),
             _ => self.part_composites(part).iter().any(|tab| tab.id == id),
         }
     }

@@ -338,7 +338,6 @@ impl Workbench {
     /// `hideContextView`: focus goes back to where it was if the menu still has it.
     pub(super) fn hide_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(menu) = self.context_menu.take() else { return };
-        self.extensions_viewlet.menu_store = None;
         // The appearance panel's icon search takes the focus inside the menu.
         if menu.focus.contains_focused(window, cx) {
             match &menu.focus_to_return {
@@ -454,10 +453,7 @@ impl Workbench {
         if menu.add_tab_button.is_some() {
             self.remember_add_tab_entry(&id);
         }
-        // A manage menu's store (and a terminal tab menu's target) reaches the command it runs, and no later one.
-        let menu_store = self.extensions_viewlet.menu_store.take();
         self.hide_context_menu(window, cx);
-        self.extensions_viewlet.menu_store = menu_store;
         let outcome = match item_run {
             Some(run) => {
                 run(self, window, cx);
@@ -465,7 +461,6 @@ impl Workbench {
             }
             None => Some(self.execute_command(&id, args, window, cx)),
         };
-        self.extensions_viewlet.menu_store = None;
         if let Some(outcome) = outcome {
             super::keyboard::report_failure(outcome, cx);
         }

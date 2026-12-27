@@ -171,12 +171,12 @@ impl Languages {
         if present("tokenTypes") && !grammar["tokenTypes"].is_object() {
             return Err(crate::nls::localize_args("vs/workbench/services/textMate/browser/textMateTokenizationFeatureImpl#invalid.tokenTypes", "Invalid value in `contributes.{0}.tokenTypes`. Must be an object map from scope name to token type. Provided value: {1}", &["grammars", &grammar["tokenTypes"].to_string()]));
         }
-        let location = crate::extension_point_messages::join_path(extension_location, path);
+        let location = crate::liteedit::join_path(extension_location, path);
         Ok((!location.starts_with(extension_location)).then(|| {
             crate::nls::localize_args(
                 "vs/workbench/services/textMate/browser/textMateTokenizationFeatureImpl#invalid.path.1",
                 "Expected `contributes.{0}.path` ({1}) to be included inside extension's folder ({2}). This might make the extension non-portable.",
-                &["grammars", &crate::extension_point_messages::uri_path(&location), &crate::extension_point_messages::uri_path(extension_location)],
+                &["grammars", &crate::liteedit::uri_path(&location), &crate::liteedit::uri_path(extension_location)],
             )
         }))
     }

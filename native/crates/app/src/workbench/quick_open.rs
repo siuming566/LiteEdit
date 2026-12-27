@@ -81,7 +81,6 @@ impl Workbench {
         self.restore_editor_part_state();
         // explorerView.ts: the view shown at startup runs `selectActiveFile(true)` for the restored editor.
         self.reveal_active_file();
-        self.restore_problems_state();
         self.restore_outline_state();
     }
 

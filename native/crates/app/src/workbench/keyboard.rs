@@ -694,7 +694,6 @@ impl Workbench {
         context.insert("multiCursorModifier".into(), json!(if self.global_editor_option(&MULTI_CURSOR_MODIFIER) == "ctrlCmd" { "ctrlCmd" } else { "altKey" }));
         self.word_wrap_context(&mut context);
         self.action_widget_context(&mut context);
-        self.problems_context(window, &mut context);
         self.view_containers_context(&mut context);
         self.refactor_preview_context(&mut context);
         self.modal_group_context(window, &mut context);
@@ -801,11 +800,7 @@ impl Workbench {
         match self.side_bar_view {
             SideBarView::Explorer => self.explorer_context(window, &mut context),
             SideBarView::Search => self.search_context(window, &mut context),
-            SideBarView::Extensions => self.extensions_context(true, window, &mut context),
-            SideBarView::Contributed(_) | SideBarView::Generated(_) => {}
-        }
-        if self.container_location(super::extensions_view::VIEWLET_ID) != super::layout::Part::SideBar {
-            self.extensions_context(false, window, &mut context);
+            SideBarView::Extensions | SideBarView::Contributed(_) | SideBarView::Generated(_) => {}
         }
         self.open_editors_context(window, &mut context);
         self.outline_context(window, &mut context);
@@ -817,7 +812,6 @@ impl Workbench {
         self.settings_editor_context(window, &mut context);
         self.search_editor_context(window, &mut context);
         self.output_context(window, &mut context);
-        self.timeline_context(window, &mut context);
         self.accessibility_context(&mut context);
         context
     }

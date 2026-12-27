@@ -409,9 +409,8 @@ impl Workbench {
                 tabs.push(CompositeTab { id, title: super::tree_view::static_id(title), view: view.id });
             }
         }
-        // The side bar's Extensions and Testing moved here.
-        if self.container_location(super::extensions_view::VIEWLET_ID) == part {
-            tabs.push(CompositeTab { id: super::extensions_view::VIEWLET_ID, title: super::activity_bar_menu::composite_label(super::extensions_view::VIEWLET_ID, "Extensions"), view: super::extensions_view::VIEW_IDS[0] });
+        if self.container_location("workbench.view.extensions") == part {
+            // Extensions view removed in LiteEdit.
         }
         for id in self.generated_containers_in(part) {
             let view = self.generated_container_view(id).expect("a container with a view");
@@ -658,10 +657,8 @@ impl Workbench {
     /// The container's content and title actions: a single view merged into it (its body, its actions in the
     /// composite title), several as panes with the container's "..." (`MenuId.ViewContainerTitle`).
     fn panel_container_content(&mut self, container: &'static str, window: &mut Window, cx: &mut Context<Self>) -> (AnyElement, Option<AnyElement>) {
-        if container == super::extensions_view::VIEWLET_ID {
-            let height = self.composite_bar(self.container_location(container)).content_bounds.get().size.height;
-            self.layout_extensions_panes(f32::from(height), cx);
-            return (self.extensions_view(window, cx).into_any_element(), Some(self.extensions_title_actions(cx).into_any_element()));
+        if container == "workbench.view.extensions" {
+            return (div().into_any_element(), None);
         }
         let when_context = self.view_when_context();
         let mut views: Vec<&'static str> = self.views_in(container).into_iter().filter(|view| self.movable_view_shown(view, &when_context)).map(|view| view.id).collect();
@@ -889,7 +886,7 @@ impl Workbench {
         let part = self.container_location(tab.id);
         let position = if part == Part::Panel && self.arrangement().panel == Position::Bottom && !self.is_panel_maximized() { HoverPosition::Above } else { HoverPosition::Below };
         let command = match tab.view {
-            super::problems_view::MARKERS_VIEW_ID => Some("workbench.actions.view.problems"),
+            "workbench.panel.markers.view" => Some("workbench.actions.view.problems"),
             super::output_view::OUTPUT_VIEW_ID => Some("workbench.action.output.toggleOutput"),
             "workbench.panel.repl.view" => Some("workbench.debug.action.toggleRepl"),
             _ => None,
@@ -1061,7 +1058,6 @@ impl Workbench {
         }
         // The side bar's Extensions and Testing moved here keep their number badges.
         match tab.id {
-            super::extensions_view::VIEWLET_ID => self.extensions_badge().map(|(number, description)| NumberBadge { number, description }),
             _ => None,
         }
     }
@@ -1171,7 +1167,7 @@ fn filter_room(title: f32, tabs: f32, overflow: bool, other_actions: f32) -> f32
 pub(super) fn default_view_container(part: Part) -> Option<&'static str> {
     match part {
         Part::SideBar => Some(super::view_locations::EXPLORER_CONTAINER),
-        Part::Panel => Some(super::problems_view::MARKERS_CONTAINER_ID),
+        Part::Panel => Some("workbench.panel.markers"),
         _ => None,
     }
 }

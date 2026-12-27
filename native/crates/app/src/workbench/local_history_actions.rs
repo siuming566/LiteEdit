@@ -108,25 +108,10 @@ impl Workbench {
 
     /// localHistoryTimeline.ts `updateTimelineRegistration`: the Local History source exists while
     /// `workbench.localHistory.enabled` is on.
-    pub(super) fn update_local_history_timeline_registration(&mut self) {
-        let registered = self.timeline.model.sources().iter().any(|source| source.id == LOCAL_HISTORY_SOURCE);
-        let enabled = self.setting("workbench.localHistory.enabled") == json!(true);
-        if enabled && !registered {
-            self.register_exclude_source_command(LOCAL_HISTORY_SOURCE);
-            self.timeline.model.register(TimelineProvider {
-                id: LOCAL_HISTORY_SOURCE.into(),
-                label: crate::nls::localize_key(Some("vs/workbench/contrib/localHistory/browser/localHistoryTimeline#localHistory"), "Local History").into_owned(),
-                schemes: vec!["*".into()],
-            });
-        } else if !enabled && registered && !self.timeline.model.unregister(LOCAL_HISTORY_SOURCE) {
-            self.commands.unregister(&format!("timeline.toggleExcludeSource:{LOCAL_HISTORY_SOURCE}"));
-        }
-    }
+    pub(super) fn update_local_history_timeline_registration(&mut self) {}
 
     /// `onDidChangeWorkingCopyHistoryEntry`: the Local History source of every resource changed.
-    pub(super) fn local_history_changed(&mut self, cx: &mut Context<Self>) {
-        self.timeline_changed(LOCAL_HISTORY_SOURCE, false, None, cx);
-    }
+    pub(super) fn local_history_changed(&mut self, _cx: &mut Context<Self>) {}
 
     /// localHistoryTimeline.ts `provideTimeline`: the entries of the file `uri` names, or of the file a local history
     /// entry belongs to.

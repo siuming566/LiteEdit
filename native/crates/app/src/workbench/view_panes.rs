@@ -14,7 +14,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::Workbench;
-use super::extensions_view::VIEWLET_ID as EXTENSIONS_CONTAINER;
+const EXTENSIONS_CONTAINER: &str = "workbench.view.extensions";
 use super::view_locations::{EXPLORER_CONTAINER, SCM_CONTAINER, SEARCH_CONTAINER, SEARCH_VIEW};
 use super::view_visibility::container_storage_id;
 use crate::split_view::{SashState, SplitView, View};
@@ -361,7 +361,7 @@ impl Workbench {
     /// The containers' pane views at the pane view's `height`, with the views shown now.
     pub(super) fn layout_container_panes(&mut self, height: f32, cx: &mut Context<Self>) {
         let first = if self.workspace().is_some_and(|workspace| !workspace.folders.is_empty()) { FILE_VIEW } else { EMPTY_VIEW };
-        let built_in = [OPEN_EDITORS_VIEW, first, OUTLINE_VIEW, TIMELINE_VIEW].into_iter().filter(|&id| id == FILE_VIEW || !self.view_hidden("explorer", id));
+        let built_in = [OPEN_EDITORS_VIEW, first].into_iter().filter(|&id| id == FILE_VIEW || !self.view_hidden("explorer", id));
         // viewsExtensionPoint.ts `showCollapsed`: an extension's view in the Explorer or Source Control starts collapsed.
         let explorer: Vec<_> = built_in.map(|id| (id, id != first && id != OPEN_EDITORS_VIEW)).chain(self.shown_tree_views().into_iter().map(|id| (id, true))).collect();
         self.layout_container(PaneContainer::Explorer, height, explorer, cx);
@@ -373,7 +373,6 @@ impl Workbench {
             self.layout_container(PaneContainer::Generated(container), height, own, cx);
         }
         self.layout_container(PaneContainer::Search, height, vec![(SEARCH_VIEW, false)], cx);
-        self.layout_extensions_panes(height, cx);
         // The contributed containers in the side bar now, not those declared for it: one declared for the panel or the
         // secondary side bar and moved here (`viewContainerLocations`) draws in the side bar too
         // (viewDescriptorService.ts `getViewContainerLocation`).
@@ -815,7 +814,6 @@ impl Workbench {
         let show_actions = show_actions
             || focused
             || self.focused_action_bar(window) == Some(id)
-            || (id == TIMELINE_VIEW && self.timeline_focus_within(window))
             || (id == OUTLINE_VIEW && self.outline_pane.focus.is_focused(window))
             || self.setting("workbench.view.alwaysShowHeaderActions") == json!(true);
         // paneview.css: the actions are `display: none` until shown, so they take no room from the title.
@@ -881,8 +879,6 @@ impl Workbench {
                     let bar = div().flex_none().ml_auto().mr(px(4.)).debug_selector(move || format!("pane-actions-{id}")).child(actions);
                     self.action_bar(id, false, bar, cx)
                 }))
-                // extensionsViews.ts `renderHeader`: the count badge after the actions, at the right end.
-                .when(container == PaneContainer::Extensions, |header| header.children(self.extensions_view_badge(id).map(|badge| badge.when(!has_actions, |badge| badge.ml_auto()))))
                 .when(id == FILE_VIEW, |header| header.child(self.explorer_title_actions(self.explorer_title_actions_shown(window) || self.pane_hovered(container, id), cx)))
                 .when(focused && self.panes(container).pointer_focused != Some(id), |header| header.child(div().absolute().inset(px(1.)).rounded(px(3.)).border_1().border_color(self.color("focusBorder"))))
                 .on_click(cx.listener(move |workbench, event: &gpui::ClickEvent, window, cx| {

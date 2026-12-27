@@ -736,23 +736,7 @@ impl Workbench {
 
     /// `getExtensionCount`: enabled extensions that run code and do not fully support untrusted workspaces.
     fn trust_limited_extension_count(&self) -> usize {
-        let configured = self.setting("extensions.supportUntrustedWorkspaces");
-        self.extensions_viewlet
-            .installed
-            .iter()
-            .filter(|extension| {
-                let manifest = &extension.description;
-                if manifest["main"].is_null() && manifest["browser"].is_null() {
-                    return false;
-                }
-                let configured = configured.as_object().into_iter().flatten().find(|(id, _)| id.eq_ignore_ascii_case(&extension.id)).map(|(_, value)| value);
-                let supported = match configured.filter(|configured| configured["version"].is_null() || configured["version"] == manifest["version"]) {
-                    Some(configured) => &configured["supported"],
-                    None => &manifest["capabilities"]["untrustedWorkspaces"]["supported"],
-                };
-                *supported != Value::Bool(true)
-            })
-            .count()
+        0
     }
 }
 

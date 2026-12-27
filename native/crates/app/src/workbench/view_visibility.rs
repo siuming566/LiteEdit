@@ -33,10 +33,10 @@ pub(super) fn container_storage_id(container: &str) -> String {
         "debug" => "workbench.view.debug.state".into(),
         "search" => "workbench.view.search.state".into(),
         "test" => "workbench.view.extension.test.state".into(),
-        super::extensions_view::VIEWLET_ID => format!("{}.state", super::extensions_view::VIEWLET_ID),
+        "workbench.view.extensions" => "workbench.view.extensions.state".into(),
         generated if super::view_locations::is_generated_container(generated) => format!("{generated}.state"),
         // The panel containers' `storageId`s (markers.contribution.ts, output.contribution.ts, ...).
-        super::problems_view::MARKERS_CONTAINER_ID | super::output_view::OUTPUT_VIEW_ID | super::refactor_preview::REFACTOR_PREVIEW_ID => container.into(),
+        "workbench.panel.markers" | super::output_view::OUTPUT_VIEW_ID | super::refactor_preview::REFACTOR_PREVIEW_ID => container.into(),
         other => format!("workbench.view.extension.{other}.state"),
     }
 }

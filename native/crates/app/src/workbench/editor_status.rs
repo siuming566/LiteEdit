@@ -603,7 +603,6 @@ impl Workbench {
         if self.status_bar_focus.is_focused(window) {
             self.status_entry_focus.remove(&window.window_handle().window_id());
         }
-        self.timeline_toolbar_tabbed_into(window, cx);
         true
     }
 }

@@ -10,8 +10,6 @@ use gpui::Context;
 use serde_json::{Value, json};
 
 use crate::commands::Outcome;
-use crate::extension_enablement::EnablementState;
-use crate::extensions_model::Extension;
 use crate::notifications::{Action, Notification, Run, Severity};
 use crate::output::logger::{console_log_line, to_error_message};
 use crate::workbench::Workbench;

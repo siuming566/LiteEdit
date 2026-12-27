@@ -299,9 +299,9 @@ fn to_valid_snippet(extension_name: &str, extension_root: &Path, snippet: &Value
     {
         return Err(crate::nls::localize_args("vs/workbench/contrib/snippets/browser/snippetsService#invalid.language", "Unknown language in `contributes.{0}.language`. Provided value: {1}", &[extension_name, language]));
     }
-    let location = crate::extension_point_messages::join_path(extension_root, path);
+    let location = crate::liteedit::join_path(extension_root, path);
     if !location.starts_with(extension_root) {
-        return Err(crate::nls::localize_args("vs/workbench/contrib/snippets/browser/snippetsService#invalid.path.1", "Expected `contributes.{0}.path` ({1}) to be included inside extension's folder ({2}). This might make the extension non-portable.", &[extension_name, &crate::extension_point_messages::uri_path(&location), &crate::extension_point_messages::uri_path(extension_root)]));
+        return Err(crate::nls::localize_args("vs/workbench/contrib/snippets/browser/snippetsService#invalid.path.1", "Expected `contributes.{0}.path` ({1}) to be included inside extension's folder ({2}). This might make the extension non-portable.", &[extension_name, &crate::liteedit::uri_path(&location), &crate::liteedit::uri_path(extension_root)]));
     }
     let language = snippet.get("language").and_then(Value::as_str).filter(|language| !language.is_empty()).map(String::from);
     Ok((language, location))

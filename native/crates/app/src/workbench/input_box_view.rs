@@ -36,8 +36,6 @@ pub enum InputId {
     KeybindingsWhen,
     SearchEditor(SearchField),
     OutputFilter,
-    ProblemsFilter,
-    ExtensionsSearch,
     SettingsSearch,
     SettingsValue,
     SettingsListKey,
@@ -50,7 +48,7 @@ pub enum InputId {
     Dialog(usize),
 }
 
-const INPUTS: [InputId; 19] = [
+const INPUTS: [InputId; 17] = [
     InputId::QuickInput,
     InputId::Explorer,
     InputId::ExplorerFind,
@@ -60,8 +58,6 @@ const INPUTS: [InputId; 19] = [
     InputId::KeybindingsSearch,
     InputId::KeybindingsWhen,
     InputId::OutputFilter,
-    InputId::ProblemsFilter,
-    InputId::ExtensionsSearch,
     InputId::SettingsSearch,
     InputId::SettingsValue,
     InputId::SettingsListKey,
@@ -331,8 +327,6 @@ impl Workbench {
             InputId::KeybindingsWhen => &self.keybindings_editor.when_view,
             InputId::SearchEditor(field) => &self.search_editor_widget.view.input(field).view,
             InputId::OutputFilter => &self.output_view.filter_view,
-            InputId::ProblemsFilter => &self.problems.filter_view,
-            InputId::ExtensionsSearch => &self.extensions_viewlet.search_view,
             InputId::SettingsSearch => &self.settings_editor.search_view,
             InputId::SettingsValue => &self.settings_editor.value_view,
             InputId::ProfileName => &self.user_data_profiles.editor.name_view,
@@ -358,8 +352,6 @@ impl Workbench {
             InputId::KeybindingsWhen => &mut self.keybindings_editor.when_view,
             InputId::SearchEditor(field) => &mut self.search_editor_widget.view.input_mut(field).view,
             InputId::OutputFilter => &mut self.output_view.filter_view,
-            InputId::ProblemsFilter => &mut self.problems.filter_view,
-            InputId::ExtensionsSearch => &mut self.extensions_viewlet.search_view,
             InputId::SettingsSearch => &mut self.settings_editor.search_view,
             InputId::SettingsValue => &mut self.settings_editor.value_view,
             InputId::ProfileName => &mut self.user_data_profiles.editor.name_view,
@@ -391,8 +383,6 @@ impl Workbench {
             InputId::KeybindingsWhen => &self.keybindings_editor.when_focus,
             InputId::SearchEditor(field) => &self.search_editor_widget.view.input(field).focus,
             InputId::OutputFilter => &self.output_view.filter_focus,
-            InputId::ProblemsFilter => &self.problems.filter_focus,
-            InputId::ExtensionsSearch => &self.extensions_viewlet.search_focus,
             InputId::SettingsSearch => &self.settings_editor.search_focus,
             InputId::SettingsValue => &self.settings_editor.value_focus,
             InputId::ProfileName => self.user_data_profiles.editor.name_focus.as_ref().unwrap_or(&self.settings_editor.value_focus),
@@ -418,8 +408,6 @@ impl Workbench {
             InputId::KeybindingsWhen => self.keybindings_editor.when.as_ref().map(|when| &when.input),
             InputId::SearchEditor(field) => Some(&self.search_editor_widget.view.input(field).value),
             InputId::OutputFilter => Some(&self.output_view.filter),
-            InputId::ProblemsFilter => Some(&self.problems.filter),
-            InputId::ExtensionsSearch => Some(&self.extensions_viewlet.search),
             InputId::SettingsSearch => Some(&self.settings_editor.search),
             InputId::SettingsValue => self.settings_editor.value.as_ref().map(|(_, input)| input),
             InputId::ProfileName => Some(&self.user_data_profiles.editor.name),
@@ -497,14 +485,6 @@ impl Workbench {
                 self.edit_output_filter(edit, window, cx);
                 Outcome::done()
             }
-            InputId::ProblemsFilter => {
-                self.edit_problems_filter(edit, window, cx);
-                Outcome::done()
-            }
-            InputId::ExtensionsSearch => {
-                self.edit_extensions_search(edit, window, cx);
-                Outcome::done()
-            }
             InputId::SettingsSearch => {
                 self.edit_settings_search(edit, window, cx);
                 Outcome::done()
@@ -550,7 +530,7 @@ impl Workbench {
     /// inputs that are code editors with simpleEditorOptions.ts's `cursorBlinking` keep it under "solid", and in a
     /// screenshot as ref-screenshot's `editor.cursorBlinking: solid` does.
     pub(super) fn input_caret_on(&self, id: InputId, since_moved: Duration) -> bool {
-        let code_editor = matches!(id, InputId::SettingsSearch | InputId::ExtensionsSearch);
+        let code_editor = matches!(id, InputId::SettingsSearch);
         if code_editor && (self.input_carets_hidden || self.global_editor_option(&CURSOR_BLINKING) == "solid") {
             return true;
         }
@@ -920,8 +900,6 @@ impl Workbench {
                 InputId::KeybindingsWhen => "keybindings-when-text".into(),
                 InputId::SearchEditor(field) => ("search-editor-input-text", field as usize).into(),
                 InputId::OutputFilter => "output-filter-text".into(),
-                InputId::ProblemsFilter => "problems-filter-text".into(),
-                InputId::ExtensionsSearch => "extensions-search-text".into(),
                 InputId::SettingsSearch => "settings-search-text".into(),
                 InputId::SettingsValue => "settings-value-text".into(),
                 InputId::ProfileName => "profile-name-text".into(),

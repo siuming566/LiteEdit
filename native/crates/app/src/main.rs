@@ -37,11 +37,7 @@ mod editor_grid;
 mod navigation;
 mod editor_history;
 mod explorer;
-mod extension_enablement;
 mod workspace_watches;
-mod extension_point_messages;
-mod extension_recommendations;
-mod extensions_model;
 mod file_actions;
 mod file_icons;
 mod product_icons;
@@ -687,17 +683,7 @@ fn prepare_window(request: WindowRequest, cx: &mut App) -> anyhow::Result<(Prepa
     // `code --disable-extensions <dir>` reaches the running instance through `CliProfile::from_args` (host.rs), and a
     // window opened from the menu afterwards carries no flag and loads its extensions.
     let (disabled_in_env, disable_all_in_env) = (cli_profile.disabled_extensions.clone(), cli_profile.disable_extensions);
-    // Read before locking storage.profile: for the default profile application_storage is the same mutex.
-    let bisect = workbench::extension_bisect::BisectState::read(&application_storage.lock().unwrap());
-    let disabled = {
-        let mut profile = storage.profile.lock().unwrap();
-        let mut workspace_storage = storage.workspace.lock().unwrap();
-        workbench::extensions_view::disabled_at_startup(&installed, &mut profile, workspace.is_some().then_some(&mut *workspace_storage), &disabled_in_env, disable_all_in_env, &developed, bisect.as_ref(), None)
-    };
-    extensions.retain(|extension| !disabled.contains(&extension.id));
-    if extensions.len() != installed.len() {
-        exthost::zed_manifest::resolve_language_ids(&mut extensions, &[]);
-    }
+    let _ = (&disabled_in_env, disable_all_in_env, &developed);
     let load_settings = |extensions: &[ScannedExtension]| {
         let described: Vec<(&str, &serde_json::Value)> = extensions.iter().map(|extension| (extension.id.as_str(), &*extension.description)).collect();
         let mut settings = Settings::load_with_profile(Registry::with_extensions(&described), user_data.join("User"), user_data_profile::user_files(&profile.current, &default_profile), workspace.clone());
@@ -737,15 +723,7 @@ fn prepare_window(request: WindowRequest, cx: &mut App) -> anyhow::Result<(Prepa
     }
     // extensionEnablementService.ts `_isDisabledByVirtualWorkspace`, read once the settings hold the user's value.
     if let Some(configured) = &virtual_workspace {
-        let disabled = {
-            let mut profile = storage.profile.lock().unwrap();
-            workbench::extensions_view::disabled_at_startup(&extensions, &mut profile, Some(&mut *storage.workspace.lock().unwrap()), &disabled_in_env, disable_all_in_env, &developed, bisect.as_ref(), Some(configured))
-        };
-        if !disabled.is_empty() {
-            extensions.retain(|extension| !disabled.contains(&extension.id));
-            exthost::zed_manifest::resolve_language_ids(&mut extensions, &[]);
-            settings = load_settings(&extensions);
-        }
+        let _ = configured;
     }
     let theme = match flag_value("--theme") {
         Some(theme_id) => load_theme(&extensions, &theme_id)?,
@@ -888,8 +866,6 @@ fn build_workbench(prepared: PreparedWindow, window: &mut Window, cx: &mut gpui:
     workbench.start_logs(output::log_levels::argv_file(&home), window_logs.parent().expect("a session folder").to_path_buf(), cx);
     workbench.skip_dialogs = development.as_ref().is_some_and(|development| development.tests_path.is_some());
     workbench.refresh_keyboard_mapper();
-    workbench.extensions_viewlet.disabled_in_env = disabled_in_env.clone();
-    workbench.extensions_viewlet.disable_all_in_env = disable_all_in_env;
     workbench.extension_development = development.is_some();
     workbench.development = development.clone();
     workbench.extension_host_debug = host_debug.clone();
@@ -917,7 +893,6 @@ fn build_workbench(prepared: PreparedWindow, window: &mut Window, cx: &mut gpui:
     workbench.product_icons = product_icons::settings_product_icons(&extensions, &settings.lock().unwrap());
     workbench.color_themes = color_themes;
     workbench.set_tree_views(&extensions, cx);
-    extension_point_messages::report(&extensions);
     workbench.extensions = extensions.clone();
     if let Some(folder) = &export_default_keybindings {
         match workbench.export_default_keybindings(folder) {

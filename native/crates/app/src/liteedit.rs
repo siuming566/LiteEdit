@@ -71,3 +71,21 @@ pub(crate) fn format_size(size: u64) -> String {
         size => crate::nls::localize_args("vs/platform/files/common/files#sizeTB", "{0}TB", &[&format!("{:.2}", size / KB / KB / KB / KB)]),
     }
 }
+
+pub fn uri_path(location: &std::path::Path) -> String {
+    crate::uri::Uri::file(&location.to_string_lossy()).path
+}
+
+pub fn join_path(root: &std::path::Path, relative: &str) -> std::path::PathBuf {
+    let mut location = root.to_path_buf();
+    for segment in relative.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                location.pop();
+            }
+            segment => location.push(segment),
+        }
+    }
+    location
+}

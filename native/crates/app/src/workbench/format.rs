@@ -291,9 +291,7 @@ impl Workbench {
         let answer = dialog::show_message_box(window, crate::dialog::InTests::Confirm, PromptLevel::Info, &message, None, &[&crate::menus::mnemonic_menu_label(&crate::nls::localize_key(Some("vs/workbench/contrib/format/browser/formatActionsNone#install.formatter"), "&&Install Formatter...")), &crate::nls::localize_key(Some("vs/platform/dialogs/common/dialogs#cancelButton"), "Cancel")], None, cx);
         let workbench = cx.entity().downgrade();
         let task = window.spawn(cx, async move |cx| {
-            if answer.await.is_ok_and(|(button, _)| button == 0) {
-                let _ = workbench.update_in(cx, |workbench, window, cx| workbench.search_extensions(&format!("category:formatters {language}"), window, cx));
-            }
+            let _ = answer.await;
         });
         pending(cx, task)
     }

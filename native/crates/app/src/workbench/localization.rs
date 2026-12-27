@@ -48,15 +48,7 @@ impl Workbench {
     }
 
     /// `LanguagePacksCache.update` after an install or uninstall changed the installed extensions.
-    pub(super) fn sync_language_packs(&self) {
-        let user_data = self.user_data();
-        let packs = language_packs::language_packs_from(&self.extensions_viewlet.installed);
-        if packs != language_packs::read_language_packs(&user_data)
-            && let Err(error) = language_packs::update_language_packs(&user_data, &self.extensions_viewlet.installed)
-        {
-            eprintln!("[localization] writing languagepacks.json: {error:#}");
-        }
-    }
+    pub(super) fn sync_language_packs(&self) {}
 
     /// `ConfigureDisplayLanguageAction.run`: the installed languages, then those the vscode stores offer.
     fn configure_display_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -102,9 +94,7 @@ impl Workbench {
             Event::TriggerItemButton(handle, ..) => {
                 let extension_id = items[handle as usize].extension_id.clone();
                 self.hide_quick_input_by_id(id, window, cx);
-                if let Some(extension_id) = extension_id {
-                    self.search_extensions(&format!("@id:{extension_id}"), window, cx);
-                }
+                let _ = extension_id;
             }
             Event::Hide => self.quick_inputs.remove(id),
             _ => {}
@@ -122,30 +112,6 @@ impl Workbench {
         if installed.iter().any(|language| language.locale == item.locale) {
             return self.confirm_restart_to(item, window, cx);
         }
-        let Some(gallery) = item.gallery.clone() else { return };
-        if !gallery.publisher.eq_ignore_ascii_case("ms-ceintl") {
-            return self.search_extensions(&format!("@id:{}", gallery.id), window, cx);
-        }
-        let message = crate::nls::localize_args("vs/workbench/services/localization/electron-browser/localeService#installing", "Installing {0} language support...", &[&item.label]);
-        let mut progress = Notification::new(Severity::Info, message);
-        progress.progress = Some(Progress { infinite: true, ..Progress::default() });
-        let key = self.notify(progress);
-        let installed = self.install_from_gallery(gallery.id.clone(), None, false, Some(gallery.store.clone()), cx);
-        cx.spawn_in(window, async move |workbench, cx| {
-            let result = match installed {
-                Outcome::Ready(result) => result,
-                Outcome::Pending(pending) => pending.await.unwrap_or(Ok(Value::Null)),
-            };
-            let _ = workbench.update_in(cx, |workbench, window, cx| {
-                if let Some(key) = key {
-                    workbench.close_notification(key, window, cx);
-                }
-                if result.is_ok() {
-                    workbench.confirm_restart_to(item, window, cx);
-                }
-            });
-        })
-        .detach();
     }
 
     fn confirm_restart_to(&mut self, item: LanguageItem, window: &mut Window, cx: &mut Context<Self>) {

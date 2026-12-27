@@ -21,10 +21,7 @@ mod history_actions;
 mod configuration_resolver;
 mod context_menu;
 mod menu_hide;
-mod problems_quick_fix;
-mod problems_table;
 pub(crate) mod modal_editor_group;
-mod problems_view;
 mod refactor_preview;
 mod view_containers;
 mod view_visibility;
@@ -51,10 +48,6 @@ mod editor_view;
 #[cfg(target_os = "linux")]
 pub(crate) use editor_view::font_info::warm_linux_monospace;
 mod explorer_actions;
-pub(crate) mod extension_bisect;
-pub(crate) mod extension_management;
-pub(crate) mod extension_host_restart;
-mod extension_locks;
 mod user_data_profile;
 mod profiles_editor_view;
 mod icon_label;
@@ -63,11 +56,7 @@ mod settings_import;
 pub use profiles_editor_view::NEW_WINDOW_PROFILE_SETTING;
 mod explorer_find;
 mod explorer_keyboard;
-mod extension_features;
-mod extensions_list_view;
-mod workspace_recommendations;
 pub(crate) mod localization;
-pub(crate) mod extensions_view;
 mod bulk_undo;
 mod file_compare;
 mod file_dialogs;
@@ -194,7 +183,6 @@ mod quick_input_view;
 mod text_file_editor_tracker;
 mod text_files;
 mod trusted_publishers;
-pub(crate) mod manage_stores;
 pub(crate) mod text_model_resolver;
 mod control_characters;
 mod editor_placeholder;
@@ -210,7 +198,6 @@ mod editor_state;
 mod editor_group_watermark;
 mod empty_editor_hint;
 mod text_input;
-mod timeline_view;
 mod title_bar_actions;
 use title_bar_actions::TITLE_BAR_LEADING_GROUP;
 mod window_title;
@@ -320,11 +307,8 @@ pub struct Workbench {
     pub extension_host_debug: exthost::extension_development::ExtensionHostDebug,
     /// Extension hosts started in this window: the exit of one that a restart replaced is not the window's.
     pub extension_host_starts: u32,
-    extension_locks: extension_locks::ExtensionLocks,
     /// The start of the host `stop_extension_host` last stopped, whose exit is expected.
     pub(crate) extension_host_stopped: Option<u32>,
-    /// The recent crashes of the window's extension hosts, which limit the automatic restarts.
-    extension_host_crashes: extension_host_restart::CrashTracker,
     /// extensionsProposedApi.ts of this window, for the extensions a host restart scans again.
     pub proposed_api: exthost::proposed_api::ProposedApi,
     proxy_auth: proxy_auth::ProxyAuth,
@@ -479,7 +463,6 @@ pub struct Workbench {
     /// breadcrumbsControl.ts `_updateEditorTypeControl` per group: computed when the group's active editor (or the
     /// two settings) changes, keyed by that state, never when extensions register editors afterwards.
     editor_type_controls: std::cell::RefCell<HashMap<u32, (String, Option<editor_type_picker::EditorTypes>)>>,
-    timeline: timeline_view::TimelineView,
     tree_views: tree_view::TreeViews,
     decorations: std::cell::RefCell<crate::decorations::Decorations>,
     pub(crate) github_clients: crate::main_thread_github::GitHubClients,
@@ -490,7 +473,6 @@ pub struct Workbench {
     pub submenu_ids: HashMap<crate::menus::MenuId, String>,
     /// `PersistedMenuHideState._data`: the toolbar items by menu whose hidden state is not their default.
     hidden_commands: serde_json::Map<String, Value>,
-    pub extensions_viewlet: extensions_view::ExtensionsViewlet,
     /// `MenuRegistry`.
     pub menus: Vec<crate::menus::MenuItem>,
     pub(crate) context_menu: Option<context_menu::ContextMenu>,
@@ -583,8 +565,6 @@ pub struct Workbench {
     lifecycle: lifecycle::Lifecycle,
     text_file_editor_tracker: text_file_editor_tracker::TextFileEditorTracker,
     banner: banner::Banner,
-    problems: problems_view::ProblemsView,
-    problems_quick_fixes: problems_quick_fix::ProblemsQuickFixes,
     /// scrollLocking.ts `paneInitialScrollTop`: each visible code editor's model id and its scroll position when tracked.
     locked_scroll_panes: Vec<(u32, crate::editor::Scroll)>,
     /// quickPickPin.ts pins by storage key as this session last stored them, with the `id` storage drops.
@@ -628,7 +608,6 @@ impl Render for Workbench {
         self.update_diff_editor(cx);
         self.update_diff_symbols(cx);
         self.update_multi_diff_symbols(cx);
-        self.update_timeline(cx);
         self.auto_save_models_changed(cx);
         self.backup_models_changed(cx);
         self.track_dirty_text_files(cx);
@@ -768,9 +747,7 @@ impl Workbench {
             development: None,
             extension_host_debug: Default::default(),
             extension_host_starts: 0,
-            extension_locks: Default::default(),
             extension_host_stopped: None,
-            extension_host_crashes: Default::default(),
             proposed_api: exthost::proposed_api::ProposedApi::unbuilt(),
             proxy_auth: proxy_auth::ProxyAuth::default(),
             cli_profile: Default::default(),
@@ -888,7 +865,6 @@ impl Workbench {
             search_editors: HashMap::new(),
             search_editor_widget: search_editor_widget::SearchEditorWidget::new(cx),
             editor_type_controls: Default::default(),
-            timeline: timeline_view::TimelineView::new(cx),
             tree_views: Default::default(),
             decorations: Default::default(),
             github_clients: Default::default(),
@@ -896,7 +872,6 @@ impl Workbench {
             submenu_icons: HashMap::new(),
             submenu_ids: HashMap::new(),
             hidden_commands: Default::default(),
-            extensions_viewlet: extensions_view::ExtensionsViewlet::new(cx),
             menus: crate::menus::workbench_menus(),
             context_menu: None,
             manage_bounds: Rc::default(),
@@ -954,8 +929,6 @@ impl Workbench {
             dialogs: Vec::new(),
             lifecycle: Default::default(),
             text_file_editor_tracker: Default::default(),
-            problems: problems_view::ProblemsView::new(cx),
-            problems_quick_fixes: Default::default(),
             locked_scroll_panes: Vec::new(),
             session_pins: HashMap::new(),
             problems_focus: cx.focus_handle().tab_stop(true),
@@ -974,7 +947,6 @@ impl Workbench {
         workbench.register_breadcrumbs_commands();
         workbench.register_empty_editor_hint_commands();
         workbench.register_multi_diff_editor_commands();
-        workbench.register_timeline_commands();
         workbench.register_text_file_commands();
         workbench.register_add_tab_commands();
         workbench.register_save_conflict_commands();
@@ -1022,7 +994,8 @@ impl Workbench {
         workbench.register_editor_message_commands();
         workbench.register_content_hover_commands();
         workbench.register_hover_commands();
-        workbench.register_builtin_providers();
+        workbench.register_link_providers();
+        workbench.register_word_based_provider();
         workbench.register_suggest();
         workbench.register_settings_suggest_commands();
         workbench.register_parameter_hints();
@@ -1121,7 +1094,6 @@ impl Workbench {
         .detach();
         cx.on_release(move |workbench, cx| {
             workbench.release_kwin_blur(&kwin_window, cx);
-            workbench.extension_locks.dispose(cx);
             workbench.store_explorer_view_state();
             workbench.store_editor_view_states();
             workbench.save_editor_part_state();
@@ -1131,7 +1103,6 @@ impl Workbench {
         .detach();
         workbench.native_title_bar = workbench.setting("window.titleBarStyle") == "native";
         workbench.window_controls_hidden = workbench.setting("window.controlsStyle") == "hidden";
-        workbench.stores = workbench.configured_stores();
         workbench.customize_theme(cx);
         workbench.editors.set_previews_disabled(workbench.setting("workbench.editor.enablePreview") == false);
         workbench
@@ -1267,7 +1238,6 @@ impl Workbench {
         self.save_editor_part_state();
         self.close_auxiliary_windows_of_closed_parts(cx);
         self.show_editor_if_hidden(cx);
-        self.problems_quick_fix_model_opened(cx);
         self.track_locked_scroll_panes();
         cx.notify();
     }
@@ -1833,8 +1803,8 @@ impl Workbench {
             return self.view_pane_container(view_panes::PaneContainer::Generated(id), &self.container_title(id), Vec::new(), window, cx).child(div().h(px(5.)).flex_none());
         }
         if self.side_bar_view == SideBarView::Extensions {
-            let title = self.side_bar_title_text(self.extensions_title()).child(self.extensions_title_actions(cx));
-            return self.side_bar_frame().text_color(foreground).child(title).child(self.extensions_view(window, cx));
+            let title = self.side_bar_title_text("Extensions".into());
+            return self.side_bar_frame().text_color(foreground).child(title);
         }
         if self.side_bar_view == SideBarView::Search {
             let container = self.view_pane_container(view_panes::PaneContainer::Search, "Search", vec![self.search_view_pane(window, cx)], window, cx);
@@ -2154,7 +2124,7 @@ impl Workbench {
     /// The Explorer's `ViewPaneContainer`: Open Editors while shown, the folder's or the empty window's view, Outline
     /// and Timeline, the ones still in it (`layout_view_panes` leaves out the moved ones).
     fn explorer_view_container(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let mut panes = vec![self.folder_view_pane(window, cx), self.outline_view_pane(window, cx), self.timeline_pane(window, cx)];
+        let mut panes = vec![self.folder_view_pane(window, cx), self.outline_view_pane(window, cx)];
         if self.explorer_panes.view.as_ref().is_some_and(|view| view.ids().contains(&view_panes::OPEN_EDITORS_VIEW)) {
             panes.push(self.open_editors_pane(window, cx));
         }
@@ -2174,7 +2144,7 @@ impl Workbench {
     /// `flex: 1` of the title against the actions' `flex: 2`.
     fn side_bar_title_shared(&self, name: String, has_start_debug: bool) -> Div {
         // part.css: the side bar's composite progress bar runs along the title's bottom 2px.
-        let container = if self.side_bar_view == SideBarView::Extensions { Some(extensions_view::VIEWLET_ID) } else { self.side_bar_container() };
+        let container = self.side_bar_container();
         div()
             .relative()
             .children(container.and_then(|container| self.scoped_progress_bar(container)).map(|bar| bar.bottom_0()))
@@ -2222,15 +2192,9 @@ impl Workbench {
         let window_id = window.window_handle().window_id();
         self.status_entry_bounds.borrow_mut().retain(|(drawn_in, ..)| *drawn_in != window_id);
         // statusbarpart.css: pointer only on items with a command; status.message has none.
-        let restricted_mode = self.restricted_mode_status_item(foreground, cx).and_then(|item| self.status_bar_entry("status.workspaceTrust", &crate::nls::localize_key(Some("vs/workbench/contrib/workspace/browser/workspace.contribution#status.WorkspaceTrust"), "Workspace Trust"), None, true, item, cx));
         let left_bell = self.notifications_status_item(true, foreground, cx).and_then(|item| self.status_bar_entry("status.notifications", &crate::nls::localize_key(Some("vs/workbench/browser/parts/notifications/notificationsStatus#status.notifications"), "Notifications"), None, false, item, cx));
-        let hidden_entries = self.hidden_status_entries();
-        let problems_first = restricted_mode.is_none() && left_bell.is_none() && !self.status_entries.iter().any(|entry| entry.align_left && entry.priority > PROBLEMS_PRIORITY && !hidden_entries.contains(&entry.id));
-        let problems = self.problems_status_item(problems_first, foreground, cx);
-        let problems = self.status_bar_entry("status.problems", &crate::nls::localize_key(Some("vs/workbench/contrib/markers/browser/markers.contribution#status.problems"), "Problems"), None, false, problems, cx);
-        let mut left = Vec::from_iter(restricted_mode.into_iter().chain(left_bell));
+        let mut left = Vec::from_iter(left_bell);
         left.extend(self.extension_status_items(true, |priority| priority > PROBLEMS_PRIORITY, foreground, cx));
-        left.extend(problems);
         left.extend(self.extension_status_items(true, |priority| priority <= PROBLEMS_PRIORITY, foreground, cx));
         left.extend(self.status_bar_message().and_then(|message| self.status_bar_entry("status.message", &crate::nls::localize_key(Some("vs/workbench/browser/parts/notifications/notificationsStatus#status.message"), "Status Message"), None, false, message, cx)));
         left.extend(self.window_progress_entry(cx.background_executor().now()).and_then(|entry| self.status_bar_extension_entry(&entry, foreground, cx)));

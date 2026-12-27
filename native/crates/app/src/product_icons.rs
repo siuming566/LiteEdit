@@ -165,7 +165,7 @@ impl ExtensionIcons {
                     continue;
                 }
                 let Some(format) = Path::new(font_path).extension().and_then(|ext| ext.to_str()).and_then(font_format_for_extension) else { continue };
-                let location = crate::extension_point_messages::join_path(&extension.location, font_path);
+                let location = crate::liteedit::join_path(&extension.location, font_path);
                 if !location.starts_with(&extension.location) {
                     continue;
                 }

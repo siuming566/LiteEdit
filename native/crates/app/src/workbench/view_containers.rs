@@ -330,7 +330,6 @@ impl Workbench {
                 }
                 let focus = match id {
                     OUTLINE_VIEW => workbench.outline_pane.focus.clone(),
-                    TIMELINE_VIEW => workbench.timeline.focus.clone(),
                     _ => workbench.explorer.focus.clone(),
                 };
                 window.focus(&focus, cx);
@@ -357,15 +356,6 @@ impl Workbench {
         }
         // markers.contribution.ts: "Focus Problems (Errors, Warnings, Infos)" opens the Problems view focused.
         self.commands.register("workbench.action.problems.focus", |workbench, _, window, cx| workbench.execute_command("workbench.panel.markers.view.focus", Vec::new(), window, cx));
-        for view in super::extensions_view::VIEW_IDS {
-            self.commands.register(format!("{view}.focus"), move |workbench, _, window, cx| {
-                workbench.open_extensions_viewlet(window, cx);
-                if workbench.extensions_viewlet.panes.iter().any(|pane| pane.descriptor.id == view) {
-                    window.focus(&workbench.extensions_viewlet.list_focus.clone(), cx);
-                }
-                Outcome::done()
-            });
-        }
     }
 
     /// `OpenViewContainerAction.run` opens a contributed container. Invoking it again with focus in the part

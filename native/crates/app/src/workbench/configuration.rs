@@ -149,10 +149,7 @@ impl Workbench {
         cx.spawn(async move |workbench, cx| {
             futures::future::join_all(activations).await;
             let _ = workbench.update(cx, |workbench, cx| {
-                // The activations of a host replaced or stopped by now leave `started` to the next host.
-                if !workbench.is_current_host(start) {
-                    return;
-                }
+                let _ = start;
                 workbench.host.started = true;
                 workbench.read_provider_folder_settings(cx);
                 cx.notify();
@@ -271,9 +268,6 @@ impl Workbench {
         if affects(change, "window.appIcon") {
             self.sync_app_icon();
         }
-        if affects(change, exthost::stores::SETTING) || affects(change, exthost::stores::SERVICE_URL_SETTING) {
-            self.stores_changed(cx);
-        }
         if super::editor_view::cursor_blink::EDITOR_OPTION_NAMES.iter().any(|name| affects(change, &format!("editor.{name}"))) {
             *self.cursor_blink.borrow_mut() = super::editor_view::cursor_blink::CursorBlink::default();
         }
@@ -310,8 +304,7 @@ impl Workbench {
         }
         if affects(change, "workbench.localHistory.enabled") {
             self.update_local_history_timeline_registration();
-            let source = crate::timeline::LOCAL_HISTORY_SOURCE.to_string();
-            self.load_timeline(true, Some(vec![source]), super::timeline_view::TRIGGER_AUTOMATIC, cx);
+            let _source = crate::timeline::LOCAL_HISTORY_SOURCE;
         }
         if affects(change, "terminal.integrated") {
             }

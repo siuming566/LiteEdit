@@ -491,23 +491,8 @@ impl Workbench {
 
     /// `ExtensionsResource.getLocalExtensions`: the profile's gallery extensions, and the built-ins disabled in the
     /// current profile.
-    fn profile_extensions(&self, profile: &Profile) -> Vec<Value> {
-        let Some(user) = self.extensions_viewlet.user.as_ref() else { return Vec::new() };
-        let user = exthost::extension_management::UserExtensions { extensions_file: profile.extensions_resource.clone(), ..user.clone_for_profile() };
-        let mut extensions = Vec::new();
-        for extension in user.scan().unwrap_or_default() {
-            let Some(uuid) = extension.description["uuid"].as_str() else { continue };
-            let mut entry = json!({ "identifier": { "id": extension.id.to_lowercase(), "uuid": uuid }, "displayName": extension.description["displayName"] });
-            if extension.description["preRelease"] == true {
-                entry["preRelease"] = json!(true);
-            }
-            extensions.push(entry);
-        }
-        let disabled = self.local_extensions().into_iter().filter(|extension| extension.is_builtin() && !extension.enablement.is_enabled());
-        for extension in disabled {
-            extensions.push(json!({ "identifier": { "id": extension.identifier().id.to_lowercase() }, "displayName": extension.display_name(), "disabled": true }));
-        }
-        extensions
+    fn profile_extensions(&self, _profile: &Profile) -> Vec<Value> {
+        Vec::new()
     }
 
     /// `applyProfileTemplate` on a new profile; the listed gallery extensions are installed once the window has

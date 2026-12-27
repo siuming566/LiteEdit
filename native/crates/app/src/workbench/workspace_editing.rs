@@ -241,9 +241,7 @@ impl Workbench {
             self.host.started = false;
             self.extension_host_activated(self.extension_host_starts, cx);
         }
-        if let Some(window) = window.filter(|_| first_changed && !std::env::args().any(|arg| arg.starts_with("--extensionTestsPath"))) {
-            self.restart_extension_host(&crate::nls::localize_key(Some("vs/workbench/contrib/relauncher/browser/relauncher.contribution#restartExtensionHost.reason"), "Changing workspace folders"), window, cx);
-        }
+        let _ = (first_changed, window);
         cx.notify();
     }
 
@@ -339,19 +337,16 @@ impl Workbench {
     /// workspacesManagementMainService.ts `doEnterWorkspace`, `storageService.switch(workspace, true)`), then the host
     /// starts again on it.
     fn enter_workspace(&mut self, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let stopped = self.stop_extension_hosts(&crate::nls::localize_key(Some("vs/workbench/services/workspaces/electron-browser/workspaceEditingService#restartExtensionHost.reason"), "Opening a multi-root workspace"), window, cx);
         cx.spawn_in(window, async move |workbench, cx| {
-            if stopped.await {
-                let Ok(operations) = workbench.update(cx, |workbench, cx| {
-                    workbench.suspend_backups(true, cx);
-                    workbench.lifecycle.backups.text_operations()
-                }) else { return };
-                futures::future::join_all(operations).await;
-                let _ = workbench.update_in(cx, |workbench, window, cx| {
-                    workbench.do_enter_workspace(file, window, cx);
-                    workbench.suspend_backups(false, cx);
-                });
-            }
+            let Ok(operations) = workbench.update(cx, |workbench, cx| {
+                workbench.suspend_backups(true, cx);
+                workbench.lifecycle.backups.text_operations()
+            }) else { return };
+            futures::future::join_all(operations).await;
+            let _ = workbench.update_in(cx, |workbench, window, cx| {
+                workbench.do_enter_workspace(file, window, cx);
+                workbench.suspend_backups(false, cx);
+            });
         })
         .detach();
     }
@@ -401,7 +396,6 @@ impl Workbench {
         }
         // workspacesHistoryMainService.ts: entering a workspace adds it to the recently opened.
         crate::add_recently_opened(&mut self.shared_storage.lock().unwrap(), Some(&workspace), std::iter::empty());
-        self.start_extension_hosts(window, cx);
         self.show_trust_modal_on_start(window, cx);
     }
 

@@ -306,26 +306,8 @@ impl Workbench {
         if state.current.id == profile.id && state.current.use_default_flags == profile.use_default_flags {
             return self.update_current_profile(profile, false, window, cx);
         }
-        let stopped = self.stop_extension_hosts(&crate::nls::localize_key(Some("vs/workbench/services/userDataProfile/browser/userDataProfileManagement#switch profile"), "Switching to a profile"), window, cx);
-        cx.spawn_in(window, async move |workbench, cx| {
-            let stopped = stopped.await;
-            let _ = workbench.update_in(cx, |workbench, window, cx| {
-                if stopped {
-                    workbench.update_current_profile(profile, true, window, cx);
-                    workbench.profiles_changed(cx);
-                    return;
-                }
-                let Some(state) = &workbench.user_data_profiles.state else { return };
-                let (workspace, current) = (state.workspace.clone(), state.current.id.clone());
-                let exists = cx.global::<UserDataProfilesService>().profiles.profiles().iter().any(|profile| profile.id == current);
-                if let Some(workspace) = workspace.filter(|_| exists)
-                    && let Err(error) = workbench.edit_profiles(cx, |profiles, storage| profiles.set_profile_for_workspace(&workspace, &current, storage))
-                {
-                    workbench.notify_error(error);
-                }
-            });
-        })
-        .detach();
+        self.update_current_profile(profile, true, window, cx);
+        self.profiles_changed(cx);
     }
 
     /// `updateCurrentProfile`: the configuration, keybindings, storage and user extensions move to the profile's
@@ -358,15 +340,7 @@ impl Workbench {
         };
         self.restore_profile_state(storage, application);
         self.start_kwin_blur(cx);
-        if let Some(user) = self.extensions_viewlet.user.as_mut() {
-            user.extensions_file = profile.extensions_resource.clone();
-        }
-        self.watch_profile_extensions();
-        self.rescan_installed_extensions();
         self.configuration_changed(&change, before, cx);
-        if restart {
-            self.start_extension_hosts(window, cx);
-        }
         self.install_template_extensions(window, cx);
     }
 
@@ -380,17 +354,7 @@ impl Workbench {
         if missing.is_empty() {
             return;
         }
-        let failed = self.install_gallery_extensions(missing, window, cx);
-        cx.spawn(async move |workbench, cx| {
-            let failed = failed.await;
-            if failed.is_empty() {
-                return;
-            }
-            let lines: Vec<String> = failed.iter().map(|(id, reason)| format!("{id}: {reason}")).collect();
-            let message = format!("Extensions of the profile that were not installed:\n{}", lines.join("\n"));
-            let _ = workbench.update(cx, |workbench, _| workbench.notify_error(message));
-        })
-        .detach();
+        let _ = missing;
     }
 }
 

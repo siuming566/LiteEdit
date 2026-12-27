@@ -8,7 +8,6 @@ use serde_json::Value;
 
 use super::Workbench;
 use crate::commands::Outcome;
-use crate::extension_enablement::{Enablement, EnablementState, Identifier};
 use crate::notifications::Severity;
 use crate::quick_input::{Entry, Item, Kind, QuickInput};
 use crate::settings_import::{self, Import, Source, Target};

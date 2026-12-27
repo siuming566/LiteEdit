@@ -36,97 +36,7 @@ impl Workbench {
 
     /// `showModalOnStart`: the startup prompt of an untrusted folder or workspace, per
     /// `security.workspace.trust.startupPrompt`.
-    pub(crate) fn show_trust_modal_on_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(workspace) = self.workspace() else { return };
-        if !self.workspace_trust.enabled || self.workspace_trust.is_trusted() {
-            return;
-        }
-        // "Don't show modal prompt for virtual workspaces by default": virtualWorkspace.ts `isVirtualWorkspace` (every
-        // folder virtual; the workspace file is a `file` path here, so a window without folders is not), unless a folder
-        // is `http` or `https` (`matchesSomeScheme`, ignoring case).
-        let network = workspace.folders.iter().any(|folder| crate::trusted_domains::is_http(folder.uri()));
-        if workspace.is_virtual() && !network {
-            return;
-        }
-        let prompt = self.setting("security.workspace.trust.startupPrompt");
-        let shown = self.workspace_storage.lock().unwrap().get(STARTUP_PROMPT_SHOWN_KEY) == Some("true");
-        if prompt == "never" || (prompt == "once" && shown) {
-            return;
-        }
-        let folder = workspace.file.is_none();
-        let label = match &workspace.file {
-            None => path_label(workspace.folders[0].fs_path(), None),
-            Some(file) => crate::nls::localize_args("vs/workbench/services/label/common/labelService#workspaceNameVerbose", "{0} (Workspace)", &[&path_label(&file.with_extension(""), None)]),
-        };
-        // No productService.nameShort " Dev" suffix: the port names itself as a release build (port/notes.md Branding).
-        let details = vec![
-            if folder { crate::nls::localize_args("vs/workbench/contrib/workspace/browser/workspace.contribution#folderStartupTrustDetails", "{0} provides features that may automatically execute files in this folder.", &[crate::product::name_short()]) } else { crate::nls::localize_args("vs/workbench/contrib/workspace/browser/workspace.contribution#workspaceStartupTrustDetails", "{0} provides features that may automatically execute files in this workspace.", &[crate::product::name_short()]) },
-            crate::nls::localize_key(Some("vs/workbench/contrib/workspace/browser/workspace.contribution#startupTrustRequestLearnMore"), "If you don't trust the authors of these files, we recommend to continue in restricted mode as the files may be malicious. See [our docs](https://aka.ms/vscode-workspace-trust) to learn more.").into(),
-            format!("`{label}`"),
-        ];
-        let checkbox = self.workspace_trust.parent_folder().and_then(|parent| parent.file_name()).map(|name| {
-            crate::nls::localize_args(
-                "vs/workbench/contrib/workspace/browser/workspace.contribution#checkboxString",
-                "Trust the authors of all files in the parent folder '{0}'",
-                &[&name.to_string_lossy()],
-            )
-        });
-        let dialog = CustomDialog {
-            icon: "shield",
-            message: if folder {
-                crate::nls::localize_key(Some("vs/workbench/contrib/workspace/browser/workspace.contribution#folderTrust"), "Do you trust the authors of the files in this folder?")
-            } else {
-                crate::nls::localize_key(Some("vs/workbench/contrib/workspace/browser/workspace.contribution#workspaceTrust"), "Do you trust the authors of the files in this workspace?")
-            }
-            .into_owned(),
-            detail: None,
-            details,
-            inputs: Vec::new(),
-            checkbox,
-            checkbox_checked: false,
-            buttons: vec![
-                DialogButton {
-                    label: crate::nls::localize_key(Some("vs/workbench/contrib/workspace/browser/workspace.contribution#trustOption"), "&&Yes, I trust the authors").into(),
-                    detail: Some(
-                        if folder {
-                            crate::nls::localize_key(Some("vs/workbench/contrib/workspace/browser/workspace.contribution#trustFolderOptionDescription"), "Trust folder and enable all features")
-                        } else {
-                            crate::nls::localize_key(Some("vs/workbench/contrib/workspace/browser/workspace.contribution#trustWorkspaceOptionDescription"), "Trust workspace and enable all features")
-                        }
-                        .into_owned(),
-                    ),
-                },
-                DialogButton {
-                    label: crate::nls::localize_key(Some("vs/workbench/contrib/workspace/browser/workspace.contribution#dontTrustOption"), "&&No, I don't trust the authors").into(),
-                    detail: Some(
-                        if folder {
-                            crate::nls::localize_key(Some("vs/workbench/contrib/workspace/browser/workspace.contribution#dontTrustFolderOptionDescription"), "Open folder in restricted mode")
-                        } else {
-                            crate::nls::localize_key(Some("vs/workbench/contrib/workspace/browser/workspace.contribution#dontTrustWorkspaceOptionDescription"), "Open workspace in restricted mode")
-                        }
-                        .into_owned(),
-                    ),
-                },
-            ],
-            cancel: None,
-        };
-        self.workspace_trust.startup_prompt_open = true;
-        let answer = self.show_custom_dialog(dialog, cx);
-        cx.spawn_in(window, async move |workbench, cx| {
-            let Ok(DialogResult { button, checkbox_checked, .. }) = answer.await else { return };
-            let _ = workbench.update_in(cx, |workbench, window, cx| {
-                workbench.workspace_trust.startup_prompt_open = false;
-                workbench.workspace_storage.lock().unwrap().set(STARTUP_PROMPT_SHOWN_KEY, "true".into());
-                match (button, checkbox_checked) {
-                    (0, true) => workbench.set_parent_folder_trust(window, cx),
-                    (0, false) => workbench.complete_workspace_trust_request(window, cx),
-                    _ => workbench.resolve_workspace_trust_requests(Value::Null),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
+    pub(crate) fn show_trust_modal_on_start(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
 
     /// mainThreadWorkspace.ts `$requestWorkspaceTrust`: WorkspaceTrustRequestHandler's modal dialog. Callers
     /// arriving while a request is open share its answer.
@@ -283,86 +193,14 @@ impl Workbench {
 
     /// `getRestrictedModeStatusbarEntry`, added at `status.host` with priority Infinity: the first left item, as the
     /// remote indicator is removed.
-    pub(super) fn restricted_mode_status_item(&self, foreground: Rgba, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if self.workspace_trust.is_trusted() {
-            return None;
-        }
-        let target = self.trust_target();
-        let entry = StatusEntry {
-            entry_id: "status.workspaceTrust".into(),
-            extension_id: None,
-            id: "status.workspaceTrust".into(),
-            name: crate::nls::localize_key(Some("vs/workbench/contrib/workspace/browser/workspace.contribution#status.WorkspaceTrust"), "Workspace Trust").into(),
-            text: format!("$(shield) {}", crate::nls::localize_key(Some("vs/workbench/contrib/workspace/browser/workspace.contribution#untrusted"), "Restricted Mode")),
-            tooltip: None,
-            command: Some(json!(MANAGE_TRUST_COMMAND_ID)),
-            color: None,
-            background_color: None,
-            kind: Some("prominent"),
-            align_left: true,
-            priority: f64::INFINITY,
-            secondary: 0,
-            show_progress: false,
-        };
-        let links: [&str; 2] = [&format!("command:{LIST_UNSUPPORTED_EXTENSIONS_COMMAND_ID}"), &format!("command:{MANAGE_TRUST_COMMAND_ID}")];
-        let tooltip = match target {
-            "window" => crate::nls::localize_args(
-                "vs/workbench/contrib/workspace/browser/workspace.contribution#status.tooltipUntrustedWindow2",
-                "Running in Restricted Mode\n\nSome [features are disabled]({0}) because this [window is not trusted]({1}).",
-                &links,
-            ),
-            "folder" => crate::nls::localize_args(
-                "vs/workbench/contrib/workspace/browser/workspace.contribution#status.tooltipUntrustedFolder2",
-                "Running in Restricted Mode\n\nSome [features are disabled]({0}) because this [folder is not trusted]({1}).",
-                &links,
-            ),
-            _ => crate::nls::localize_args(
-                "vs/workbench/contrib/workspace/browser/workspace.contribution#status.tooltipUntrustedWorkspace2",
-                "Running in Restricted Mode\n\nSome [features are disabled]({0}) because this [workspace is not trusted]({1}).",
-                &links,
-            ),
-        };
-        // Drawn first on the left: `first-visible-item`.
-        let item = self.extension_status_item(&entry, true, foreground, cx);
-        Some(item.child(self.hover_target("status.workspaceTrust", HoverContent::Markdown(json!({ "value": tooltip, "isTrusted": true, "supportThemeIcons": true })), HoverOptions::status_bar())))
+    pub(super) fn restricted_mode_status_item(&self, _foreground: Rgba, _cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        None
     }
 
     /// `getBannerItem`: while the window is untrusted, unless `security.workspace.trust.banner` hides it or it was
     /// closed with `untilDismissed`.
     pub(super) fn restricted_mode_banner(&self) -> Option<BannerItem> {
-        if self.workspace_trust.is_trusted() || self.workspace_trust.startup_prompt_open {
-            return None;
-        }
-        let setting = self.setting("security.workspace.trust.banner");
-        let dismissed = self.workspace_storage.lock().unwrap().get(BANNER_DISMISSED_KEY) == Some("true");
-        if setting == "never" || (setting == "untilDismissed" && dismissed) {
-            return None;
-        }
-        Some(BannerItem {
-            id: "workbench.banner.restrictedMode",
-            icon: "shield",
-            message: match self.trust_target() {
-                "window" => crate::nls::localize_key(
-                    Some("vs/workbench/contrib/workspace/browser/workspace.contribution#restrictedModeBannerMessageWindow"),
-                    "Restricted Mode is intended for safe code browsing. Trust this window to enable all features.",
-                ),
-                "folder" => crate::nls::localize_key(
-                    Some("vs/workbench/contrib/workspace/browser/workspace.contribution#restrictedModeBannerMessageFolder"),
-                    "Restricted Mode is intended for safe code browsing. Trust this folder to enable all features.",
-                ),
-                _ => crate::nls::localize_key(
-                    Some("vs/workbench/contrib/workspace/browser/workspace.contribution#restrictedModeBannerMessageWorkspace"),
-                    "Restricted Mode is intended for safe code browsing. Trust this workspace to enable all features.",
-                ),
-            }
-            .into_owned(),
-            actions: vec![
-                (crate::nls::localize_key(Some("vs/workbench/contrib/workspace/browser/workspace.contribution#restrictedModeBannerManage"), "Manage"), "command:workbench.trust.manage"),
-                (crate::nls::localize_key(Some("vs/workbench/contrib/workspace/browser/workspace.contribution#restrictedModeBannerLearnMore"), "Learn More"), LEARN_MORE_URL),
-            ],
-            on_close: Some(Workbench::close_restricted_mode_banner),
-            priority: 0,
-        })
+        None
     }
 
     /// The banner's `onClose`: dismissed for this workspace in Restricted Mode.

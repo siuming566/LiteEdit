@@ -363,7 +363,7 @@ impl Workbench {
     /// A side bar whose container moved to a panel shows the first container left in it, as paneCompositePart.ts
     /// opens the default one when the active one is removed.
     pub(super) fn leave_moved_side_bar_container(&mut self) {
-        let container = if self.side_bar_view == SideBarView::Extensions { Some(super::extensions_view::VIEWLET_ID) } else { self.side_bar_container() };
+        let container = self.side_bar_container();
         if container.is_none_or(|container| self.container_location(container) == Part::SideBar) {
             return;
         }
@@ -373,7 +373,7 @@ impl Workbench {
     /// compositePart.ts `activeCompositeSettingsKey` of the side bar: the active container, removed when it is the
     /// default one. Upstream stores on each open; the port's caller runs it when the window closes or the app quits.
     pub(super) fn store_active_side_bar_container(&self) {
-        let container = if self.side_bar_view == SideBarView::Extensions { Some(super::extensions_view::VIEWLET_ID) } else { self.side_bar_container() };
+        let container = self.side_bar_container();
         let mut storage = self.workspace_storage.lock().unwrap();
         match container {
             Some(container) if container != EXPLORER_CONTAINER => storage.set(ACTIVE_VIEWLET_KEY, container.to_owned()),
@@ -384,8 +384,7 @@ impl Workbench {
     /// layout.ts `restoreParts`: the side bar opens the stored container while it is still there.
     pub(super) fn restore_active_side_bar_container(&mut self) {
         let stored = self.workspace_storage.lock().unwrap().get(ACTIVE_VIEWLET_KEY).map(str::to_owned);
-        let mut containers = self.containers_in(Part::SideBar);
-        containers.push(super::extensions_view::VIEWLET_ID);
+        let containers = self.containers_in(Part::SideBar);
         if let Some(restored) = containers.into_iter().find(|id| Some(*id) == stored.as_deref() && self.container_location(id) == Part::SideBar) {
             self.side_bar_view = side_bar_view_of(restored);
         }
@@ -468,7 +467,6 @@ impl Workbench {
             OPEN_EDITORS_VIEW => self.open_editors_pane(window, cx),
             FILE_VIEW | EMPTY_VIEW => self.folder_view_pane(window, cx),
             OUTLINE_VIEW => self.outline_view_pane(window, cx),
-            TIMELINE_VIEW => self.timeline_pane(window, cx),
             SEARCH_VIEW => self.search_view_pane(window, cx),
             _ => match self.panel.views.iter().find(|view| view.view_id == id) {
                 Some(view) => {
@@ -505,9 +503,6 @@ impl Workbench {
         if self.open_editors_focus.is_focused(window) {
             return Some(OPEN_EDITORS_VIEW);
         }
-        if self.timeline_focus_within(window) {
-            return Some(TIMELINE_VIEW);
-        }
         if self.explorer.focus.is_focused(window) {
             return Some(FILE_VIEW);
         }
@@ -517,9 +512,7 @@ impl Workbench {
         if let Some((id, _)) = self.tree_views.focus.iter().find(|(_, focus)| focus.is_focused(window)) {
             return Some(static_id(id));
         }
-        let focused_container = if self.problems_focus.is_focused(window) || self.problems.filter_focus.is_focused(window) {
-            Some(super::problems_view::MARKERS_CONTAINER_ID)
-        } else if self.output_focused(window) {
+        let focused_container = if self.output_focused(window) {
             Some(super::output_view::OUTPUT_VIEW_ID)
         } else {
             None
@@ -712,7 +705,7 @@ impl Workbench {
 /// The `containerIcon` of a panel container's view.
 fn panel_view_icon(container: &str) -> &'static str {
     match container {
-        super::problems_view::MARKERS_CONTAINER_ID => "warning",
+        "workbench.panel.markers" => "warning",
         super::output_view::OUTPUT_VIEW_ID => "output",
         super::refactor_preview::REFACTOR_PREVIEW_ID => "lightbulb",
         _ => "window",
@@ -725,7 +718,7 @@ pub(super) fn pane_container(container: &'static str) -> PaneContainer {
         EXPLORER_CONTAINER => PaneContainer::Explorer,
         SCM_CONTAINER => PaneContainer::Scm,
         SEARCH_CONTAINER => PaneContainer::Search,
-        super::extensions_view::VIEWLET_ID => PaneContainer::Extensions,
+        "workbench.view.extensions" => PaneContainer::Extensions,
         other if other.starts_with("workbench.view.extension.") => PaneContainer::Contributed(other),
         other => PaneContainer::Generated(other),
     }
@@ -735,7 +728,7 @@ pub(super) fn side_bar_view_of(container: &'static str) -> SideBarView {
     match container {
         EXPLORER_CONTAINER => SideBarView::Explorer,
         SEARCH_CONTAINER => SideBarView::Search,
-        super::extensions_view::VIEWLET_ID => SideBarView::Extensions,
+        "workbench.view.extensions" => SideBarView::Extensions,
         other => match pane_container(other) {
             PaneContainer::Contributed(id) => SideBarView::Contributed(id),
             _ => SideBarView::Generated(other),
