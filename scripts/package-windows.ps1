@@ -48,76 +48,114 @@ Copy-Item -Force (Join-Path $RepoRoot "scripts\uninstall.bat") (Join-Path $OutFu
 Copy-Item -Force (Join-Path $RepoRoot "LICENSE.txt") (Join-Path $OutFull "LICENSE.txt")
 Copy-Item -Force (Join-Path $RepoRoot "NOTICE.txt") (Join-Path $OutFull "NOTICE.txt")
 
-# resources\app
-$AppDir = Join-Path $OutFull "resources\app"
-New-Item -ItemType Directory -Force $AppDir | Out-Null
-Copy-Item -Force (Join-Path $Upstream "package.json") (Join-Path $AppDir "package.json")
-Copy-Item -Force (Join-Path $Upstream "LICENSE.txt") (Join-Path $AppDir "LICENSE.txt")
-Copy-Item -Force (Join-Path $Upstream "ThirdPartyNotices.txt") (Join-Path $AppDir "ThirdPartyNotices.txt")
+# Build trimmed runtime assets in a temporary folder, then pack into resources.zip
+$AppTemp = Join-Path ([IO.Path]::GetTempPath()) ("liteedit-app-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Force $AppTemp | Out-Null
+try {
+    Copy-Item -Force (Join-Path $Upstream "package.json") (Join-Path $AppTemp "package.json")
+    Copy-Item -Force (Join-Path $Upstream "LICENSE.txt") (Join-Path $AppTemp "LICENSE.txt")
+    Copy-Item -Force (Join-Path $Upstream "ThirdPartyNotices.txt") (Join-Path $AppTemp "ThirdPartyNotices.txt")
 
-# Merge port\product.json overlay onto upstream\product.json (UTF-8 without BOM)
-$baseProduct = Get-Content -Raw -Encoding UTF8 (Join-Path $Upstream "product.json") | ConvertFrom-Json
-$overlayPath = Join-Path $RepoRoot "port\product.json"
-if (Test-Path $overlayPath) {
-    $overlay = Get-Content -Raw -Encoding UTF8 $overlayPath | ConvertFrom-Json
-    foreach ($prop in $overlay.PSObject.Properties) {
-        if ($baseProduct.PSObject.Properties[$prop.Name]) {
-            $baseProduct.$($prop.Name) = $prop.Value
-        } else {
-            $baseProduct | Add-Member -MemberType NoteProperty -Name $prop.Name -Value $prop.Value
+    # Merge port\product.json overlay onto upstream\product.json (UTF-8 without BOM)
+    $baseProduct = Get-Content -Raw -Encoding UTF8 (Join-Path $Upstream "product.json") | ConvertFrom-Json
+    $overlayPath = Join-Path $RepoRoot "port\product.json"
+    if (Test-Path $overlayPath) {
+        $overlay = Get-Content -Raw -Encoding UTF8 $overlayPath | ConvertFrom-Json
+        foreach ($prop in $overlay.PSObject.Properties) {
+            if ($baseProduct.PSObject.Properties[$prop.Name]) {
+                $baseProduct.$($prop.Name) = $prop.Value
+            } else {
+                $baseProduct | Add-Member -MemberType NoteProperty -Name $prop.Name -Value $prop.Value
+            }
         }
     }
-}
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-[IO.File]::WriteAllText((Join-Path $AppDir "product.json"), ($baseProduct | ConvertTo-Json -Depth 20), $utf8NoBom)
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [IO.File]::WriteAllText((Join-Path $AppTemp "product.json"), ($baseProduct | ConvertTo-Json -Depth 20), $utf8NoBom)
 
-# Codicons (both src SVGs/mapping.json for codicons.rs and dist)
-$codiconsSrc = Join-Path $Upstream "node_modules\@vscode\codicons"
-$codiconsDst = Join-Path $AppDir "node_modules\@vscode\codicons"
-New-Item -ItemType Directory -Force $codiconsDst | Out-Null
-Copy-Item -Recurse -Force (Join-Path $codiconsSrc "src") (Join-Path $codiconsDst "src")
-Copy-Item -Recurse -Force (Join-Path $codiconsSrc "dist") (Join-Path $codiconsDst "dist")
+    # Codicons: only src/icons/*.svg and src/template/mapping.json (used by codicons.rs)
+    $codiconsSrc = Join-Path $Upstream "node_modules\@vscode\codicons\src"
+    $codiconsIconsDst = Join-Path $AppTemp "node_modules\@vscode\codicons\src\icons"
+    $codiconsTplDst = Join-Path $AppTemp "node_modules\@vscode\codicons\src\template"
+    New-Item -ItemType Directory -Force $codiconsIconsDst, $codiconsTplDst | Out-Null
+    Copy-Item -Force (Join-Path $codiconsSrc "icons\*.svg") $codiconsIconsDst
+    Copy-Item -Force (Join-Path $codiconsSrc "template\mapping.json") (Join-Path $codiconsTplDst "mapping.json")
 
-# ripgrep
-$rgDstParent = Join-Path $AppDir "node_modules\@vscode"
-Copy-Item -Recurse -Force (Join-Path $Upstream "node_modules\@vscode\ripgrep-universal") (Join-Path $rgDstParent "ripgrep-universal")
+    # ripgrep: Windows x64 only
+    $rgSrc = Join-Path $Upstream "node_modules\@vscode\ripgrep-universal"
+    $rgDst = Join-Path $AppTemp "node_modules\@vscode\ripgrep-universal"
+    $rgBinDst = Join-Path $rgDst "bin\win32-x64"
+    New-Item -ItemType Directory -Force $rgBinDst | Out-Null
+    Copy-Item -Force (Join-Path $rgSrc "bin\win32-x64\rg.exe") (Join-Path $rgBinDst "rg.exe")
+    Copy-Item -Force (Join-Path $rgSrc "LICENSE") (Join-Path $rgDst "LICENSE")
+    Copy-Item -Force (Join-Path $rgSrc "package.json") (Join-Path $rgDst "package.json")
 
-# Static built-in extensions (themes, grammars, language configs, icon themes)
-$excludedExtensions = @(
-    'css-language-features',
-    'debug-auto-launch',
-    'debug-server-ready',
-    'emmet',
-    'git',
-    'github',
-    'github-authentication',
-    'grunt',
-    'gulp',
-    'html-language-features',
-    'ipynb',
-    'jake',
-    'json-language-features',
-    'markdown-language-features',
-    'merge-conflict',
-    'mermaid-markdown-features',
-    'microsoft-authentication',
-    'notebook-renderers',
-    'pdf-preview',
-    'php-language-features',
-    'references-view',
-    'simple-browser',
-    'terminal-suggest',
-    'tunnel-forwarding',
-    'types',
-    'typescript-language-features',
-    'vscode-api-tests',
-    'vscode-colorize-perf-tests',
-    'vscode-test-resolver'
-)
-$extDst = Join-Path $AppDir "extensions"
-New-Item -ItemType Directory -Force $extDst | Out-Null
-Get-ChildItem (Join-Path $Upstream "extensions") -Directory | Where-Object { $excludedExtensions -notcontains $_.Name } | ForEach-Object {
-    Copy-Item -Recurse -Force $_.FullName (Join-Path $extDst $_.Name)
+    # Static built-in extensions: runtime assets only (themes, grammars, language configs, icon themes)
+    $excludedExtensions = @(
+        'css-language-features',
+        'debug-auto-launch',
+        'debug-server-ready',
+        'emmet',
+        'git',
+        'github',
+        'github-authentication',
+        'grunt',
+        'gulp',
+        'html-language-features',
+        'ipynb',
+        'jake',
+        'json-language-features',
+        'markdown-language-features',
+        'merge-conflict',
+        'mermaid-markdown-features',
+        'microsoft-authentication',
+        'notebook-renderers',
+        'pdf-preview',
+        'php-language-features',
+        'references-view',
+        'simple-browser',
+        'terminal-suggest',
+        'tunnel-forwarding',
+        'types',
+        'typescript-language-features',
+        'vscode-api-tests',
+        'vscode-colorize-perf-tests',
+        'vscode-test-resolver'
+    )
+    $keepExts = @('.json', '.svg', '.woff', '.woff2', '.ttf', '.png', '.jpg', '.jpeg', '.gif', '.ico')
+    $extRoot = Join-Path $Upstream "extensions"
+    $extDstRoot = Join-Path $AppTemp "extensions"
+    New-Item -ItemType Directory -Force $extDstRoot | Out-Null
+    Get-ChildItem $extRoot -Directory | Where-Object { $excludedExtensions -notcontains $_.Name } | ForEach-Object {
+        $extDir = $_
+        Get-ChildItem $extDir.FullName -Recurse -File | Where-Object {
+            $rel = $_.FullName.Substring($extDir.FullName.Length + 1)
+            ($keepExts -contains $_.Extension.ToLowerInvariant()) -and
+            ($rel -notmatch '(?i)(^|\\)(test|tests|__tests__|src|out|dist|node_modules|build)(\\|$)') -and
+            ($_.Name -notmatch '(?i)^(tsconfig|cgmanifest|package-lock|\.eslintrc)')
+        } | ForEach-Object {
+            $relFromExtensions = $_.FullName.Substring($extRoot.Length + 1)
+            $dstFile = Join-Path $extDstRoot $relFromExtensions
+            $dstParent = Split-Path -Parent $dstFile
+            if (-not (Test-Path $dstParent)) {
+                New-Item -ItemType Directory -Force $dstParent | Out-Null
+            }
+            Copy-Item -Force $_.FullName $dstFile
+        }
+    }
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $resourcesZip = Join-Path $OutFull "resources.zip"
+    [System.IO.Compression.ZipFile]::CreateFromDirectory(
+        $AppTemp,
+        $resourcesZip,
+        [System.IO.Compression.CompressionLevel]::Optimal,
+        $false
+    )
+    $zipMiB = [math]::Round((Get-Item $resourcesZip).Length / 1MB, 2)
+    $fileCount = (Get-ChildItem $AppTemp -Recurse -File).Count
+    Write-Host "Packed $fileCount trimmed runtime files into resources.zip ($zipMiB MiB)"
+} finally {
+    Remove-Item -Recurse -Force $AppTemp -ErrorAction SilentlyContinue
 }
 
 Write-Host "Staged portable LiteEdit package at: $OutFull"

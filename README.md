@@ -31,6 +31,8 @@ A lightweight Windows x64 text editor derived from [RSCode v1.151.0.6](https://g
 
 ## Usage (Windows Portable)
 
+The portable package contains just 6 files: `LiteEdit.exe`, `resources.zip` (trimmed themes, grammars, icons, and `rg.exe`, extracted once to `%LOCALAPPDATA%\LiteEdit\resources\` on first run), `install.bat`, `uninstall.bat`, `LICENSE.txt`, and `NOTICE.txt`.
+
 1. Extract `LiteEdit-win-x64.zip` to a permanent folder (e.g. `C:\Tools\LiteEdit`).
 2. Run `LiteEdit.exe` directly, or compare two files:
    ```powershell

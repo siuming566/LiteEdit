@@ -23,6 +23,7 @@ mod codicons;
 mod corner_lab;
 #[cfg(test)]
 mod retained_check;
+mod resources_archive;
 mod command_palette;
 mod commands;
 mod custom_tree;
@@ -185,10 +186,9 @@ fn main() -> anyhow::Result<()> {
     // Packaged (product::BUNDLED_APP) the app files sit beside the binary's folder; run from the
     // checkout they are the VS Code tree (VSCODE_SRC, native/vscode_src.rs).
     #[cfg(target_os = "macos")]
-    let bundled = std::env::current_exe()?.parent().and_then(|macos| macos.parent()).map(|contents| contents.join("Resources/app"));
+    let bundled = std::env::current_exe()?.parent().and_then(|macos| macos.parent()).map(|contents| contents.join("Resources/app")).filter(|app| app.join("product.json").is_file());
     #[cfg(any(target_os = "linux", target_os = "windows"))]
-    let bundled = std::env::current_exe()?.parent().map(|root| root.join("resources/app"));
-    let bundled = bundled.filter(|app| app.join("product.json").is_file());
+    let bundled = std::env::current_exe()?.parent().and_then(resources_archive::resolve_bundled_app);
     let packaged = bundled.is_some();
     let app_root = bundled.unwrap_or_else(|| std::env::var_os("VSCODE_SRC").map_or_else(|| PathBuf::from(env!("VSCODE_SRC")), PathBuf::from));
     product::load(&app_root, product::is_bundled(&app_root));
