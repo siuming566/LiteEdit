@@ -379,6 +379,9 @@ impl Workbench {
         let max = scroller.max_position();
         let desired = point((future.x + delta_left).clamp(0., max.x), (future.y + delta_top).clamp(0., max.y));
         if desired == future {
+            if matches!(list, ListId::Scrollable("pdf-preview")) && !event.modifiers.control && delta_top != 0. {
+                self.pdf_wheel_page(delta_top > 0., cx);
+            }
             return;
         }
         if !smooth {

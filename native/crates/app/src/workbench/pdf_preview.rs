@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{Context, Div, RenderImage, div, img, prelude::*, px};
 
@@ -17,7 +17,10 @@ type RenderedPage = (Arc<RenderImage>, f32, f32, u32);
 thread_local! {
     static PDF_STATE: RefCell<HashMap<PathBuf, (u32, u32)>> = RefCell::new(HashMap::new());
     static PDF_CACHE: RefCell<HashMap<CacheKey, RenderedPage>> = RefCell::new(HashMap::new());
+    static LAST_WHEEL_FLIP: RefCell<Option<Instant>> = const { RefCell::new(None) };
 }
+
+const WHEEL_FLIP_COOLDOWN: Duration = Duration::from_millis(180);
 
 const MIN_ZOOM: u32 = 50;
 const MAX_ZOOM: u32 = 250;
@@ -155,6 +158,33 @@ fn render_page_platform(_path: &Path, _page_index: u32, _zoom_pct: u32) -> Resul
 }
 
 impl Workbench {
+    pub(super) fn pdf_wheel_page(&mut self, next: bool, cx: &mut Context<Self>) -> bool {
+        let Some(editor) = self.editors.pane_editor() else { return false };
+        let doc = editor.document();
+        if doc.scheme != "file" || !is_pdf_path(&doc.path) {
+            return false;
+        }
+        let now = Instant::now();
+        if LAST_WHEEL_FLIP.with(|last| last.borrow().is_some_and(|at| now.duration_since(at) < WHEEL_FLIP_COOLDOWN)) {
+            return false;
+        }
+        let path = doc.path.clone();
+        let (page_index, zoom_pct) = view_state(&path);
+        let Ok(((_, _, _, page_count), clamped)) = load_page(&path, page_index, zoom_pct) else { return false };
+        if page_count == 0 {
+            return false;
+        }
+        let target = if next { (clamped + 1).min(page_count - 1) } else { clamped.saturating_sub(1) };
+        if target == clamped {
+            return false;
+        }
+        set_view_state(&path, target, zoom_pct);
+        LAST_WHEEL_FLIP.with(|last| *last.borrow_mut() = Some(now));
+        self.scrollable_handle("pdf-preview").set_offset(gpui::point(px(0.), px(0.)));
+        cx.notify();
+        true
+    }
+
     pub(super) fn pdf_preview_body(&self, path: &Path, cx: &mut Context<Self>) -> Div {
         let background = self.color("editor.background");
         let bar_bg = self.color("editorGroupHeader.tabsBackground");
@@ -185,8 +215,12 @@ impl Workbench {
                 .rounded(px(3.))
                 .text_size(px(12.))
                 .text_color(if enabled { foreground } else { muted })
-                .when(enabled, |el| el.cursor_pointer().hover(move |s| s.bg(hover_bg)).on_click(cx.listener(move |_, _, _, cx| {
+                .when(enabled, |el| el.cursor_pointer().hover(move |s| s.bg(hover_bg)).on_click(cx.listener(move |workbench, _, _, cx| {
+                    let page_changed = next_page != page_index;
                     set_view_state(&p, next_page, next_zoom);
+                    if page_changed {
+                        workbench.scrollable_handle("pdf-preview").set_offset(gpui::point(px(0.), px(0.)));
+                    }
                     cx.notify();
                 })))
                 .child(label)
