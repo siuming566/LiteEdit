@@ -13,7 +13,7 @@ use image::Frame;
 use super::Workbench;
 
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"];
-const MAX_SMALL_IMAGE_ZOOM: f32 = 3.0;
+const MAX_SMALL_IMAGE_ZOOM: f32 = 4.0;
 type CacheKey = (PathBuf, u64, Option<SystemTime>);
 
 thread_local! {
